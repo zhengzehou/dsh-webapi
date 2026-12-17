@@ -191,9 +191,11 @@ dsh-onenat logout
 - **数据面与管理面严格隔离**：
   - **默认拒绝（default-deny）**：未配置任何凭证（`config.apiKey` 为空、页面未生成 Key、且未显式关闭鉴权 / 未设 `allowAnonymous`）时，数据面接口一律返回 `401`，不再默认匿名开放。放行必须显式：生成 Key、在设置页关闭鉴权、或配置 `allowAnonymous: true`。
   - **数据面**（`/sessions`、`/fs`、`/chat/completions` 等）：使用 **API Key** 鉴权（`Authorization: Bearer <key>` 或 `X-API-Key: <key>`）。
-  - **管理面**（`/api-keys*`、`/onenat-relay*`、`/model-config/*`）：支持两种鉴权方式：
-    1. **本机 DSH GUI 临时会话令牌**（仅限本机回环直连 DSH 主端口且同源、无反代头；在独立端口、局域网或 oneNat 公网隧道上均不可用）；
-    2. **持久化管理令牌**（`<DSH_HOME>/dsh-web-service/admin-token`，权限 `0600`），供终端 CLI、独立端口或显式放开的远程管理使用。
+  - **管理面**（`/api-keys*`、`/onenat-relay*`、`/model-config/*`）：按宿主环境自动选择鉴权方式，**无需配置**：
+    1. **dsh-login 管理员会话**（宿主安装了 `dsh-login` 时自动启用）：插件探测到 `dshLoginAuth` 服务后，管理面仅允许 `isAdmin: true` 的 DSH 登录会话访问；未登录返回 `401`、非管理员返回 `403`（错误码 `DSH_ADMIN_SESSION_REQUIRED`）。管理员无需再粘贴 admin token，设置页也不再显示令牌门。
+    2. **本机 DSH GUI 临时会话令牌**（未安装 dsh-login 时；仅限本机回环直连 DSH 主端口且同源、无反代头；在独立端口、局域网或 oneNat 公网隧道上均不可用）；
+    3. **持久化管理令牌**（`<DSH_HOME>/dsh-web-service/admin-token`，权限 `0600`；未安装 dsh-login 时使用），供终端 CLI、独立端口或显式放开的远程管理使用。
+  - **数据面不受影响**：管理员会话只作用于管理面；`/sessions`、`/chat/completions` 等数据接口仍只认 API Key。
 - **凭据落盘加密**：API Key 同时保存 `sha256` 哈希与 AES-256-GCM 密文（密钥由 `admin-token` 经 HKDF 派生）；oneNat 设备令牌（`ond-...`）同样加密落盘（`0600`）。
 - **损坏安全降级（Fail-closed）**：`api-keys.json` 损坏时绝不放松鉴权，并自动从 `.bak` 恢复有效记录。
 - **客户端二进制完整性校验**：oneNat 隧道客户端从 GitHub Release 下载后经 `checksums.txt` SHA-256 校验通过才允许落盘执行。

@@ -48,6 +48,8 @@ export interface ApiKeysPageOptions {
   serviceUrls?: string[]
   /** 独立 API 服务是否运行中 */
   serviceRunning?: boolean
+  /** 宿主已安装 dsh-login：页面无需再粘贴 admin token，凭管理员会话访问管理接口 */
+  dshAdminSession?: boolean
 }
 
 export function generateApiKeysHtml(options: ApiKeysPageOptions): string {
@@ -58,6 +60,7 @@ export function generateApiKeysHtml(options: ApiKeysPageOptions): string {
     httpBase = '',
     extraBases = [],
     serviceUrls = [],
+    dshAdminSession = false,
   } = options
   // 两种语境分开转义：HTML 文本/属性用实体转义，JS 字符串字面量用 JSON.stringify（script 内容不做实体解码）
   const base = escapeHtml(prefix)
@@ -70,6 +73,8 @@ export function generateApiKeysHtml(options: ApiKeysPageOptions): string {
   const jsHttpBase = JSON.stringify(httpBase)
   const jsExtraBases = JSON.stringify(extraBases)
   const jsServiceUrls = JSON.stringify(serviceUrls)
+  // 宿主安装 dsh-login 时，管理面改由管理员会话鉴权，前端 gate 直接放行、不再索要 admin token
+  const jsDshAdminSession = JSON.stringify(dshAdminSession)
   return `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -540,9 +545,13 @@ export function generateApiKeysHtml(options: ApiKeysPageOptions): string {
     const IS_HTTP_PAGE = location.protocol === 'http:' || location.protocol === 'https:';
     const TOKEN_PATH = ${jsTokenPath};
     const TOKEN_KEY = 'dsh_admin_token';
+    // 宿主安装 dsh-login 后，管理面凭 DSH 管理员会话鉴权（浏览器 cookie 随请求带上），
+    // 不再需要 admin token；此标志由服务端探测 dshLoginAuth 服务是否存在后注入。
+    const DSH_ADMIN_SESSION = ${jsDshAdminSession};
     let TOKEN = localStorage.getItem(TOKEN_KEY) || '';
     let RELAY_SETUP_TOKEN = '';
-    let AUTHED = false;
+    // dsh-login 管理员会话模式：视为已鉴权，跳过令牌门
+    let AUTHED = DSH_ADMIN_SESSION;
     let KEY_CACHE = [];
     let AUTH_STATE = null;
     let currentTargetId = null;
@@ -599,9 +608,15 @@ export function generateApiKeysHtml(options: ApiKeysPageOptions): string {
         const reason = r.status === 429
           ? '失败次数过多，被临时限流；请等待约 60 秒后再试。'
           : esc((r.body && r.body.error) || ('HTTP ' + r.status));
-        banner('warn', '<strong>需要管理令牌</strong>' + reason +
-          '<br>获取命令（在运行 DSH 的那台机器上执行）：<code class="inline">cat ' + esc(TOKEN_PATH) + '</code>' +
-          ' &nbsp;<button class="btn btn-ghost btn-sm" onclick="focusTokenInput()">去输入管理令牌</button>');
+        if (DSH_ADMIN_SESSION) {
+          // dsh-login 管理员模式：令牌门在此场景不适用，提示改用管理员账号登录 DSH
+          banner('warn', '<strong>需要 DSH 管理员权限</strong>' + reason +
+            '<br>请用管理员账号登录 DSH 后刷新本页；本机调试也可在服务端关闭 dsh-login。');
+        } else {
+          banner('warn', '<strong>需要管理令牌</strong>' + reason +
+            '<br>获取命令（在运行 DSH 的那台机器上执行）：<code class="inline">cat ' + esc(TOKEN_PATH) + '</code>' +
+            ' &nbsp;<button class="btn btn-ghost btn-sm" onclick="focusTokenInput()">去输入管理令牌</button>');
+        }
       }
       return r;
     }
@@ -655,7 +670,7 @@ export function generateApiKeysHtml(options: ApiKeysPageOptions): string {
 
     // ---------- 加载 ----------
     async function boot() {
-      if (!RELAY_SETUP_TOKEN && !TOKEN) { showGate(true); updateRemoteSessionBar(); return; }
+      if (!DSH_ADMIN_SESSION && !RELAY_SETUP_TOKEN && !TOKEN) { showGate(true); updateRemoteSessionBar(); return; }
       const hideEl = document.getElementById('hideRevoked');
       const includeRevoked = hideEl && hideEl.checked ? 'false' : 'true';
       const r = await api('/api-keys?includeRevoked=' + includeRevoked);

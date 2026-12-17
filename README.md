@@ -191,9 +191,11 @@ All fields are optional in your DSH profile patch (`cordis.patch.yml`):
 - **Separated Data Plane vs. Admin Plane**:
   - **Default-deny**: with no credentials configured (empty `config.apiKey`, no generated key, and neither auth-off nor `allowAnonymous`), every data-plane request returns `401` instead of being anonymously open. Unlock explicitly by generating a key, turning auth off in Settings, or setting `allowAnonymous: true`.
   - **Data plane** (`/sessions`, `/fs`, `/chat/completions`, …): authenticated by **API Keys** (`Authorization: Bearer <key>` or `X-API-Key: <key>`).
-  - **Admin plane** (`/api-keys*`, `/onenat-relay*`, `/model-config/*`): authenticated by either:
-    1. An in-memory ephemeral **local GUI session token** (strictly limited to direct loopback requests on the DSH host main port, same-origin, non-proxied — never valid on the standalone API port, LAN, or oneNat tunnel), **or**
-    2. The persistent **Admin Token** at `<DSH_HOME>/dsh-web-service/admin-token` (`0600`) for CLI, standalone port, or explicitly enabled remote management.
+  - **Admin plane** (`/api-keys*`, `/onenat-relay*`, `/model-config/*`): auth is selected automatically from the host environment, no config needed:
+    1. **dsh-login admin session** (auto-enabled when the host has `dsh-login` installed): the plugin detects the `dshLoginAuth` service and allows only `isAdmin: true` DSH sessions into the admin plane; unauthenticated → `401`, non-admin → `403` (code `DSH_ADMIN_SESSION_REQUIRED`). Admins skip the manual admin-token step and the settings page hides its token gate.
+    2. An in-memory ephemeral **local GUI session token** (when `dsh-login` is absent; strictly limited to direct loopback requests on the DSH host main port, same-origin, non-proxied — never valid on the standalone API port, LAN, or oneNat tunnel), **or**
+    3. The persistent **Admin Token** at `<DSH_HOME>/dsh-web-service/admin-token` (`0600`; when `dsh-login` is absent) for CLI, standalone port, or explicitly enabled remote management.
+  - **Data plane unaffected**: the admin session only gates the admin plane; data endpoints (`/sessions`, `/chat/completions`, …) still require an API Key.
 - **Encrypted-at-rest credentials**: API keys store `sha256` hashes plus AES-256-GCM sealed ciphertexts (HKDF-derived from `admin-token`), and oneNat device tokens (`ond-...`) are likewise sealed on disk (`0600`).
 - **Fail-closed key store**: Corrupted `api-keys.json` never relaxes authentication and automatically recovers from `.bak`.
 - **Verified tunnel binaries**: oneNat client binaries are downloaded from GitHub Releases and verified against `checksums.txt` SHA-256 before execution.

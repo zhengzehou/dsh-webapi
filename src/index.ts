@@ -44,6 +44,7 @@ import { checkForUpdate } from './updates.js'
 import { collectMachineIdentity, collectLanIpv4 } from './netinfo.js'
 import { SessionSystemPromptStore, registerSessionSystemPrompt } from './session-system-prompt.js'
 import type { WebServiceConfig } from './types.js'
+import { configureDshAdminAuth, resetDshAdminAuth, type DshLoginAuthenticate } from './dsh-login-auth.js'
 
 
 export const name = 'dsh-web-service'
@@ -73,6 +74,23 @@ export const Config: z<Config> = z.object({
 export async function apply(ctx: Context, config: Config): Promise<void> {
   const router = new HttpRouter(config)
   const prefix = config.pathPrefix || '/api/v1'
+
+  // 0.-1 dsh-login 管理员会话探测：宿主安装了 dsh-login 时会注册 dshLoginAuth 服务。
+  // 不把它写进 inject（避免未安装时插件加载失败），用 ctx.get 能力探测；存在即自动启用
+  // 管理面（设置页 + /api-keys* 等）的管理员角色校验，数据面 API Key 不受影响。
+  let loginAuthFn: DshLoginAuthenticate | undefined
+  try {
+    const loginAuth = ctx.get('dshLoginAuth') as
+      | { authenticate(headers: IncomingMessage['headers']): { username: string; isAdmin: boolean } | undefined }
+      | undefined
+    if (loginAuth && typeof loginAuth.authenticate === 'function') {
+      loginAuthFn = (headers) => loginAuth.authenticate(headers)
+    }
+  } catch {
+    loginAuthFn = undefined
+  }
+  configureDshAdminAuth(loginAuthFn)
+  ctx.effect(() => () => resetDshAdminAuth(), 'dsh-web-service: dsh-login admin guard')
 
   // 0. API Key 存储 + 多 Key 鉴权服务（数据面鉴权由 router 委托给它）
   const keyStore = new ApiKeyStore(config.apiKey || '', config.dshHome, { allowAnonymous: config.allowAnonymous })

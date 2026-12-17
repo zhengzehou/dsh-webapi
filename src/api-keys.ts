@@ -25,7 +25,9 @@
  * 管理面鉴权（全部 /api-keys* 路由）：
  *   1) 远端地址必须是回环（config.adminRemoteAccess=true 才放开）
  *   2) 浏览器请求做同源校验（防 CSRF；DNS rebinding 由 admin token 的高熵性兜底）
- *   3) 必须携带 admin token（Authorization: Bearer / X-Admin-Token）；失败限流后短路拒绝
+ *   3) 若宿主安装了 dsh-login：必须由 isAdmin=true 的 DSH 会话访问（自动探测，无需配置）；
+ *      未安装 dsh-login 时退回下面的 admin token 校验
+ *   4) 必须携带 admin token（Authorization: Bearer / X-Admin-Token）；失败限流后短路拒绝
  *   —— 持有普通 API Key 的三方客户端不能调用这些接口。
  */
 
@@ -37,6 +39,7 @@ import type { BindIp, ServiceState } from './service-settings.js'
 import { BIND_IP_ALL, BIND_IP_LOOPBACK, normalizeBindIp } from './service-settings.js'
 import { collectMachineIdentity } from './netinfo.js'
 import type { WebServiceConfig } from './types.js'
+import { checkDshAdmin, isDshAdminSessionEnabled, DSH_ADMIN_SESSION_REQUIRED } from './dsh-login-auth.js'
 
 const adminFailLimiter = new FailureRateLimiter(10, 60_000)
 
@@ -148,6 +151,21 @@ export async function rejectAdmin(
     return true
   }
 
+  // dsh-login 管理员会话：宿主安装了 dsh-login 时自动启用，管理员会话直接放行管理面，
+  // 无需再粘贴 admin token；未登录/非管理员请求在这里被拒，不再进入 token 比对。
+  const adminSession = checkDshAdmin(req)
+  if (adminSession.rejected) {
+    sendJson(res, adminSession.status || 403, {
+      ok: false,
+      error: 'Forbidden: ' + adminSession.error,
+      code: DSH_ADMIN_SESSION_REQUIRED,
+    })
+    return true
+  }
+  if (adminSession.authorized) {
+    return false
+  }
+
   // 本机 DSH GUI 主端口同源会话（由进程内临时高熵 token 校验，非反代、非独立端口、非跨源）
   if (opts.isLocalGuiAuthorized?.(req)) {
     return false
@@ -231,8 +249,11 @@ export function registerApiKeyRoutes(
   // ---------- 页面（公开，页面本身不含任何密钥） ----------
   router.get(
     '/settings/api-keys',
-    (_req: IncomingMessage, res: ServerResponse, _p, query) => {
+    (req: IncomingMessage, res: ServerResponse, _p, query) => {
       noStore(res)
+      // 页面本身公开（不含密钥）；仅探测 dsh-login 是否已启用，注入标志供前端选择鉴权方式。
+      // 真正的数据接口由 rejectAdmin 统一校验管理员会话 / admin token。
+      const dshAdminSession = isDshAdminSessionEnabled() && !checkDshAdmin(req).rejected
       res.statusCode = 200
       res.setHeader('Content-Type', 'text/html; charset=utf-8')
       // 注入管理令牌文件的绝对路径，让令牌门直接给出可复制的 cat 命令；
@@ -261,6 +282,7 @@ export function registerApiKeyRoutes(
         extraBases: extras,
         serviceUrls: service?.urls || [],
         serviceRunning: !!service?.running,
+        dshAdminSession,
       }))
     },
     { auth: 'public' },

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **dsh-login admin-session gate (`src/dsh-login-auth.ts`, `src/index.ts`, `src/api-keys.ts`, `src/api-keys-page.ts`)**: when the host has `dsh-login` installed, the plugin auto-detects its `dshLoginAuth` service and restricts the **management surface** (settings page + all `/api-keys*` and model-config/relay admin routes) to `isAdmin: true` sessions — no config needed. Non-admin → `403`, unauthenticated → `401` (`DSH_ADMIN_SESSION_REQUIRED`); admins skip the manual admin-token step. If `dsh-login` is absent, the existing admin-token flow is unchanged. The data plane (`dsk_` API keys) is unaffected. Added `scripts/test-dsh-admin-session.mjs` (5 cases).
 - **默认允许远程管理访问 (`src/index.ts`, `src/types.ts`)**: `adminRemoteAccess` 默认值由 `false` 改为 `true`，LAN/远端地址访问管理接口不再默认被 `FORBIDDEN_REMOTE` 拒绝。仍强制 admin token 与同源校验；不可信网络请显式设为 `false`。
 - **Page URL context auto-matching (`src/page-theme.ts`, `src/api-keys-page.ts`, `src/onenat-relay-page.ts`, `src/openapi.ts`)**: all SSR pages (`/docs`, `/docs/reference`, `/settings/api-keys`) derive the external context path from `location.pathname` (e.g. `/ctx/api/v1/...` → context `/ctx`, API base `/ctx/api/v1`) and use it for every page-initiated request, same-origin link, Swagger `servers`/assets and the oneNat relay page. Server-side internal requests (oneNat, GitHub updates, local bridge, CLI) are unchanged.
 - **Fix**: escaped a literal newline in the `/docs` inline SSE test script (needed for the context-aware inline script to parse); added `scripts/test-page-context.mjs`.

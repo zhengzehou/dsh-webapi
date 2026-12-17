@@ -25,5 +25,7 @@ export interface ApiKeysPageOptions {
     serviceUrls?: string[];
     /** 独立 API 服务是否运行中 */
     serviceRunning?: boolean;
+    /** 宿主已安装 dsh-login：页面无需再粘贴 admin token，凭管理员会话访问管理接口 */
+    dshAdminSession?: boolean;
 }
 export declare function generateApiKeysHtml(options: ApiKeysPageOptions): string;
