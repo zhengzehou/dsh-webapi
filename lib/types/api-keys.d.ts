@@ -25,10 +25,10 @@
  * 管理面鉴权（全部 /api-keys* 路由）：
  *   1) 远端地址必须是回环（config.adminRemoteAccess=true 才放开）
  *   2) 浏览器请求做同源校验（防 CSRF；DNS rebinding 由 admin token 的高熵性兜底）
- *   3) 若宿主安装了 dsh-login：必须由 isAdmin=true 的 DSH 会话访问（自动探测，无需配置）；
- *      未安装 dsh-login 时退回下面的 admin token 校验
- *   4) 必须携带 admin token（Authorization: Bearer / X-Admin-Token）；失败限流后短路拒绝
- *   —— 持有普通 API Key 的三方客户端不能调用这些接口。
+ *   3) 管理员身份：宿主安装了 dsh-login 时，管理员会话或外部认证接口判定 isAdmin=true
+ *      即放行；不要求存在本地会话
+ *   4) 否则校验 admin token（Authorization: Bearer / X-Admin-Token）；失败限流后短路拒绝
+ *   —— 管理员身份与 admin token 二者任一即可；持有普通 API Key 的三方客户端不能调用这些接口。
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { HttpRouter } from './router.js';

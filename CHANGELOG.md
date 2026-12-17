@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **管理面鉴权改为「管理员身份 或 admin token」且不依赖本地会话**（`src/dsh-login-auth.ts`、`src/api-keys.ts`、`src/index.ts`；配套 `dsh-login/src/web-auth.ts`）：
+  - `dshLoginAuth` 新增 `resolveIdentity(headers)`：管理员会话直接放行，否则用请求自带的外部登录 Cookie 实时调外部认证接口（如 `/webapi/api/v1/dsh/auth/status`）判定 `isAdmin`，不要求先有 `dsh_session`。
+  - `checkDshAdmin` 改为异步、不再因无会话/非管理员直接返回 401/403；`rejectAdmin` 与设置页在管理员身份未命中时继续走 admin token 校验（二者任一即可）。无管理员身份时设置页回退显示管理令牌门。
+  - `/api/v1/*` 的宿主路由改为 `auth: 'anonymous'`，由插件自身校验凭证：数据面（`dsk_` API Key）与登录/会话彻底解耦，3080 主端口与独立端口行为一致；管理面仍由管理员身份或 admin token 保护。
+  - `scripts/test-dsh-admin-session.mjs` 更新为 6 个用例（含无会话+外部管理员、无会话+admin token、非管理员+admin token 等）。
+
+- **Fix (dsh-login gate 失效)**: the admin-session probe used to run once in `apply()` via `ctx.get('dshLoginAuth')`; because `dsh-web-service` does not `inject` that service, cordis may load it after `dsh-login`, leaving the probe `undefined` and silently disabling the gate (non-admins could still configure with a stale localStorage admin token). The probe is now a **lazy resolver** re-read on every check (`src/dsh-login-auth.ts`, `src/index.ts`), so it takes effect as soon as `dsh-login` is ready regardless of load order. The settings page is now also **server-side guarded** when `dsh-login` is enabled (`src/api-keys.ts`), not just flagged for the frontend. Added a load-order regression case to `scripts/test-dsh-admin-session.mjs` (now 6 cases).
+
 - **dsh-login admin-session gate (`src/dsh-login-auth.ts`, `src/index.ts`, `src/api-keys.ts`, `src/api-keys-page.ts`)**: when the host has `dsh-login` installed, the plugin auto-detects its `dshLoginAuth` service and restricts the **management surface** (settings page + all `/api-keys*` and model-config/relay admin routes) to `isAdmin: true` sessions — no config needed. Non-admin → `403`, unauthenticated → `401` (`DSH_ADMIN_SESSION_REQUIRED`); admins skip the manual admin-token step. If `dsh-login` is absent, the existing admin-token flow is unchanged. The data plane (`dsk_` API keys) is unaffected. Added `scripts/test-dsh-admin-session.mjs` (5 cases).
 - **默认允许远程管理访问 (`src/index.ts`, `src/types.ts`)**: `adminRemoteAccess` 默认值由 `false` 改为 `true`，LAN/远端地址访问管理接口不再默认被 `FORBIDDEN_REMOTE` 拒绝。仍强制 admin token 与同源校验；不可信网络请显式设为 `false`。
 - **Page URL context auto-matching (`src/page-theme.ts`, `src/api-keys-page.ts`, `src/onenat-relay-page.ts`, `src/openapi.ts`)**: all SSR pages (`/docs`, `/docs/reference`, `/settings/api-keys`) derive the external context path from `location.pathname` (e.g. `/ctx/api/v1/...` → context `/ctx`, API base `/ctx/api/v1`) and use it for every page-initiated request, same-origin link, Swagger `servers`/assets and the oneNat relay page. Server-side internal requests (oneNat, GitHub updates, local bridge, CLI) are unchanged.

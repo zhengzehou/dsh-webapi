@@ -1,13 +1,23 @@
 /**
- * dsh-login 管理员会话校验（管理面自动接入）。
+ * dsh-login 管理员身份校验（管理面自动接入）。
  *
  * DSH 宿主安装 dsh-login 后，会提供 cordis 服务 `dshLoginAuth`：
- *   authenticate(headers) => { username, isAdmin } | undefined
- * 插件启动时探测该服务：存在则自动启用管理员校验，只有 isAdmin === true
- * 的 DSH 登录会话能访问设置页与 /api-keys* 等管理接口；未安装 dsh-login
- * 时保持原有 admin-token 机制，不需要任何配置开关。
+ *   authenticate(headers)      => { username, isAdmin } | undefined   （本地会话）
+ *   resolveIdentity(headers)   => Promise<{ username, isAdmin } | undefined>
+ *                                 （管理员会话，或实时调外部认证接口，不要求本地会话）
+ * 插件启动时探测该服务：存在则自动启用管理员校验，满足任一条件即可访问设置页
+ * 与 /api-keys* 等管理接口：
+ *   1) 管理员身份（管理员会话，或外部认证接口判定 isAdmin=true）；
+ *   2) 携带正确的管理令牌（admin token）。
+ * 未安装 dsh-login 时保持原有 admin-token 机制，不需要任何配置开关。
  *
- * 数据面 dsk_ API Key 调用完全不受影响。插件卸载时 reset 清除全局状态。
+ * 关键点：cordis 按依赖拓扑加载插件，dsh-web-service 并未 inject dshLoginAuth，
+ * apply() 执行时 dsh-login 可能尚未 provide 服务。因此这里用「惰性 resolver」——
+ * 由 apply() 注入一个读取 ctx.get('dshLoginAuth') 的函数，每次校验时重新读取，
+ * 保证请求到达（所有插件已装载）时一定能看到服务，不受加载顺序影响。
+ *
+ * 管理面访问不以「有没有本地会话」为前提：无会话/非管理员仍可凭 admin token
+ * 访问；数据面 dsk_ API Key 调用完全不受影响。插件卸载时 reset 清除全局状态。
  */
 import type { IncomingMessage } from 'node:http';
 /** dsh-login 解析出的登录身份（与宿主的 LoginIdentity 同构） */
@@ -15,23 +25,38 @@ export interface DshLoginIdentity {
     readonly username: string;
     readonly isAdmin: boolean;
 }
-/** 宿主 dshLoginAuth.authenticate 的函数签名 */
+/** 宿主 dshLoginAuth 服务的形状（resolveIdentity 可选，兼容旧版 dsh-login） */
+export interface DshLoginAuthServiceLike {
+    authenticate(headers: IncomingMessage['headers']): DshLoginIdentity | undefined;
+    resolveIdentity?(headers: IncomingMessage['headers']): Promise<DshLoginIdentity | undefined>;
+}
+/** 宿主 dshLoginAuth.authenticate 的函数签名（兼容导出） */
 export type DshLoginAuthenticate = (headers: IncomingMessage['headers']) => DshLoginIdentity | undefined;
+/** 惰性解析服务的函数；每次校验时调用，规避插件加载顺序问题 */
+export type DshLoginAuthResolver = () => DshLoginAuthServiceLike | undefined;
 export interface DshAdminCheckResult {
-    /** 明确拒绝（未登录 / 非管理员） */
+    /** 明确拒绝（保留字段；现语义下不再因无会话/非管理员直接拒绝，交给 admin token 兜底） */
     rejected: boolean;
-    /** 管理员会话已验证通过，可跳过 admin token；dsh-login 未安装时为 false */
+    /** 管理员身份已验证通过，可跳过 admin token；dsh-login 未安装时为 false */
     authorized: boolean;
     status?: number;
     error?: string;
 }
-/** 全局错误码：前端可据此给出“请登录管理员账号”的明确提示 */
+/** 全局错误码（历史保留：管理面不再用它直接拒绝，前端/调用方仍可识别） */
 export declare const DSH_ADMIN_SESSION_REQUIRED = "DSH_ADMIN_SESSION_REQUIRED";
-/** 由插件 apply() 调用；传入 authenticate 即启用，传 undefined 表示宿主未安装 dsh-login */
-export declare function configureDshAdminAuth(authenticateFn?: DshLoginAuthenticate): void;
+/**
+ * 由插件 apply() 调用；传入惰性 resolver，每次校验时重新读取 ctx 上的服务。
+ * 传 undefined 表示宿主未安装 dsh-login。
+ */
+export declare function configureDshAdminAuth(resolve?: DshLoginAuthResolver): void;
 /** 插件卸载时清除，避免进程内残留影响后续装载 */
 export declare function resetDshAdminAuth(): void;
-/** 是否探测到 dsh-login 并启用了管理员会话校验 */
+/** 是否探测到 dsh-login 并启用了管理员校验 */
 export declare function isDshAdminSessionEnabled(): boolean;
-/** 校验请求是否来自 dsh-login 管理员会话；未安装 dsh-login 时一律放行（走原有 admin-token 机制） */
-export declare function checkDshAdmin(req: IncomingMessage): DshAdminCheckResult;
+/**
+ * 校验请求是否具备管理员身份：管理员会话，或外部认证接口判定 isAdmin。
+ * 未安装 dsh-login、无会话、非管理员或外部接口不可达都返回
+ * `{ rejected: false, authorized: false }`，由调用方继续走 admin token 校验。
+ * 两者任一通过即放行，不以是否存在本地会话为前提。
+ */
+export declare function checkDshAdmin(req: IncomingMessage): Promise<DshAdminCheckResult>;

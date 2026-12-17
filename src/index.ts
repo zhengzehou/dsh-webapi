@@ -44,7 +44,7 @@ import { checkForUpdate } from './updates.js'
 import { collectMachineIdentity, collectLanIpv4 } from './netinfo.js'
 import { SessionSystemPromptStore, registerSessionSystemPrompt } from './session-system-prompt.js'
 import type { WebServiceConfig } from './types.js'
-import { configureDshAdminAuth, resetDshAdminAuth, type DshLoginAuthenticate } from './dsh-login-auth.js'
+import { configureDshAdminAuth, resetDshAdminAuth } from './dsh-login-auth.js'
 
 
 export const name = 'dsh-web-service'
@@ -78,18 +78,24 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   // 0.-1 dsh-login 管理员会话探测：宿主安装了 dsh-login 时会注册 dshLoginAuth 服务。
   // 不把它写进 inject（避免未安装时插件加载失败），用 ctx.get 能力探测；存在即自动启用
   // 管理面（设置页 + /api-keys* 等）的管理员角色校验，数据面 API Key 不受影响。
-  let loginAuthFn: DshLoginAuthenticate | undefined
-  try {
-    const loginAuth = ctx.get('dshLoginAuth') as
-      | { authenticate(headers: IncomingMessage['headers']): { username: string; isAdmin: boolean } | undefined }
-      | undefined
-    if (loginAuth && typeof loginAuth.authenticate === 'function') {
-      loginAuthFn = (headers) => loginAuth.authenticate(headers)
+  //
+  // 关键：cordis 按依赖拓扑装载插件，本插件未 inject dshLoginAuth，apply() 执行时
+  // dsh-login 可能还没 provide 服务。因此注入「惰性 resolver」——每次鉴权时重新
+  // ctx.get，保证请求到达（插件全部装载完）时一定能看到服务，不受加载顺序影响。
+  configureDshAdminAuth(() => {
+    try {
+      const loginAuth = ctx.get('dshLoginAuth') as
+        | {
+          authenticate(headers: IncomingMessage['headers']): { username: string; isAdmin: boolean } | undefined
+          resolveIdentity?(headers: IncomingMessage['headers']): Promise<{ username: string; isAdmin: boolean } | undefined>
+        }
+        | undefined
+      if (loginAuth && typeof loginAuth.authenticate === 'function') return loginAuth
+    } catch {
+      // 服务尚未注册或已卸载：本次视作未安装，下次校验会重新读取
     }
-  } catch {
-    loginAuthFn = undefined
-  }
-  configureDshAdminAuth(loginAuthFn)
+    return undefined
+  })
   ctx.effect(() => () => resetDshAdminAuth(), 'dsh-web-service: dsh-login admin guard')
 
   // 0. API Key 存储 + 多 Key 鉴权服务（数据面鉴权由 router 委托给它）
@@ -199,6 +205,11 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     return ctx.webServer.register({
       kind: 'prefix',
       path: prefix,
+      // 不依赖宿主/dsh-login 的会话准入：数据面由本插件校验 dsk_ API Key，
+      // 公开文档保持公开，管理面由 rejectAdmin 校验管理员身份（会话/外部认证）
+      // 或 admin token。这样接口调用与登录会话无关，未持会话也能按凭证访问。
+      // 旧版 DSH 类型未声明 auth 字段（运行时忽略），此处显式放开。
+      auth: 'anonymous',
       handler: async (req: IncomingMessage, res: ServerResponse) => {
         const handled = await router.dispatch(req, res, prefix)
         if (!handled && !res.headersSent) {
@@ -209,7 +220,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
           })
         }
       },
-    })
+    } as never)
   }, 'dsh-web-service: webServer prefix route')
 
   // 4. 独立 API 服务（固定端口 + 启动/停止）

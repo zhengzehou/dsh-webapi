@@ -25,10 +25,10 @@
  * 管理面鉴权（全部 /api-keys* 路由）：
  *   1) 远端地址必须是回环（config.adminRemoteAccess=true 才放开）
  *   2) 浏览器请求做同源校验（防 CSRF；DNS rebinding 由 admin token 的高熵性兜底）
- *   3) 若宿主安装了 dsh-login：必须由 isAdmin=true 的 DSH 会话访问（自动探测，无需配置）；
- *      未安装 dsh-login 时退回下面的 admin token 校验
- *   4) 必须携带 admin token（Authorization: Bearer / X-Admin-Token）；失败限流后短路拒绝
- *   —— 持有普通 API Key 的三方客户端不能调用这些接口。
+ *   3) 管理员身份：宿主安装了 dsh-login 时，管理员会话或外部认证接口判定 isAdmin=true
+ *      即放行；不要求存在本地会话
+ *   4) 否则校验 admin token（Authorization: Bearer / X-Admin-Token）；失败限流后短路拒绝
+ *   —— 管理员身份与 admin token 二者任一即可；持有普通 API Key 的三方客户端不能调用这些接口。
  */
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -39,7 +39,7 @@ import type { BindIp, ServiceState } from './service-settings.js'
 import { BIND_IP_ALL, BIND_IP_LOOPBACK, normalizeBindIp } from './service-settings.js'
 import { collectMachineIdentity } from './netinfo.js'
 import type { WebServiceConfig } from './types.js'
-import { checkDshAdmin, isDshAdminSessionEnabled, DSH_ADMIN_SESSION_REQUIRED } from './dsh-login-auth.js'
+import { checkDshAdmin } from './dsh-login-auth.js'
 
 const adminFailLimiter = new FailureRateLimiter(10, 60_000)
 
@@ -151,17 +151,10 @@ export async function rejectAdmin(
     return true
   }
 
-  // dsh-login 管理员会话：宿主安装了 dsh-login 时自动启用，管理员会话直接放行管理面，
-  // 无需再粘贴 admin token；未登录/非管理员请求在这里被拒，不再进入 token 比对。
-  const adminSession = checkDshAdmin(req)
-  if (adminSession.rejected) {
-    sendJson(res, adminSession.status || 403, {
-      ok: false,
-      error: 'Forbidden: ' + adminSession.error,
-      code: DSH_ADMIN_SESSION_REQUIRED,
-    })
-    return true
-  }
+  // 管理员身份（管理员会话，或外部认证接口判定 isAdmin）：通过即放行管理面，
+  // 无需再粘贴 admin token。不要求存在本地会话——无会话/非管理员不会在这里被
+  // 直接拒绝，而是继续走下面的 admin token 校验（两者任一即可）。
+  const adminSession = await checkDshAdmin(req)
   if (adminSession.authorized) {
     return false
   }
@@ -249,11 +242,13 @@ export function registerApiKeyRoutes(
   // ---------- 页面（公开，页面本身不含任何密钥） ----------
   router.get(
     '/settings/api-keys',
-    (req: IncomingMessage, res: ServerResponse, _p, query) => {
+    async (req: IncomingMessage, res: ServerResponse, _p, query) => {
       noStore(res)
-      // 页面本身公开（不含密钥）；仅探测 dsh-login 是否已启用，注入标志供前端选择鉴权方式。
-      // 真正的数据接口由 rejectAdmin 统一校验管理员会话 / admin token。
-      const dshAdminSession = isDshAdminSessionEnabled() && !checkDshAdmin(req).rejected
+      // 管理员身份（管理员会话或外部认证接口判定 isAdmin）直接进入管理页；
+      // 其他请求照常返回页面壳（不含密钥），由前端管理令牌门校验 admin token。
+      // 页面访问不看是否存在本地会话：管理员身份与 admin token 任一即可。
+      const adminSession = await checkDshAdmin(req)
+      const dshAdminSession = adminSession.authorized
       res.statusCode = 200
       res.setHeader('Content-Type', 'text/html; charset=utf-8')
       // 注入管理令牌文件的绝对路径，让令牌门直接给出可复制的 cat 命令；
