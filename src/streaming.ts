@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto'
 import { initSseStream, sendJson } from './router.js'
 import { askSessionStorage } from './user-questions.js'
 import { currentAgentModel } from './session-model.js'
+import { recordDshLoginOwnership } from './dsh-login-auth.js'
 import type { OpenAiChatCompletionRequest, SessionPromptInput } from './types.js'
 
 export function registerStreamingRoutes(ctx: Context, router: any): void {
@@ -341,6 +342,8 @@ export function registerStreamingRoutes(ctx: Context, router: any): void {
             cwd: process.cwd(),
           })
         }
+        // OpenAI 兼容接口隐式建的会话同样补记归属，普通用户在 GUI 里可见
+        await recordDshLoginOwnership(req, sessionId)
       }
 
       // 临时指定模型（如果显式提供了 provider/model 格式）
@@ -510,7 +513,7 @@ export function registerStreamingRoutes(ctx: Context, router: any): void {
 }
 
 /** 提交 Prompt 到 Session 执行 */
-async function submitPromptToSession(ctx: Context, sessionId: string, input: SessionPromptInput): Promise<void> {
+export async function submitPromptToSession(ctx: Context, sessionId: string, input: SessionPromptInput): Promise<void> {
   const sessionController = ctx.get('sessionController') as any
   let resolvedAgent: any = undefined
 
@@ -557,7 +560,7 @@ async function submitPromptToSession(ctx: Context, sessionId: string, input: Ses
 }
 
 /** 执行 Prompt 并同步等待完成 */
-async function executePromptAndWait(
+export async function executePromptAndWait(
   ctx: Context,
   sessionId: string,
   input: SessionPromptInput,
@@ -739,4 +742,22 @@ function takeSuffix(full: unknown, streamed: unknown): string {
   if (f.startsWith(s)) return f.slice(s.length)
   if (s.startsWith(f)) return ''
   return f
+}
+
+/**
+ * 向会话投递一条用户消息（供 POST /sessions 建会话时直接发首条消息复用）。
+ * wait=false（默认）只把消息交给 agent 异步处理，立即返回；wait=true 等待本轮结束
+ * 并返回回复内容（停滞/错误语义与 POST /sessions/:id/prompt 一致）。
+ */
+export async function sendSessionMessage(
+  ctx: Context,
+  sessionId: string,
+  input: SessionPromptInput,
+  options: { wait?: boolean } = {},
+): Promise<{ content?: string; reasoning?: string; toolCalls?: any[]; usage?: Record<string, number> }> {
+  return askSessionStorage.run({ sessionId }, async () => {
+    if (options.wait === true) return executePromptAndWait(ctx, sessionId, input)
+    await submitPromptToSession(ctx, sessionId, input)
+    return {}
+  })
 }

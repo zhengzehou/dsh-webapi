@@ -18,6 +18,16 @@
  *
  * 管理面访问不以「有没有本地会话」为前提：无会话/非管理员仍可凭 admin token
  * 访问；数据面 dsk_ API Key 调用完全不受影响。插件卸载时 reset 清除全局状态。
+ *
+ * 设置页准入：dsh-login 明确解析出「已登录的非管理员」时不再展示管理页，
+ * 默认展示 Swagger 接口文档；未登录、服务不可用或外部接口不可达时仍返回管理
+ * 页面，由 admin token 兜底。
+ *
+ * 会话/工作区归属（ownership）：dsh-login 通过 `dshLoginOwnership` 服务维护
+ * 「资源 id → 用户名」索引，并在 /api bridge 与流式 mux 层按用户名过滤列表。
+ * webapi 直接调用宿主内部 API 创建的资源不经过 /api bridge，若不补记 ownership，
+ * 普通用户在 GUI 里看不到这些会话。这里提供 recordDshLoginOwnership，复用请求
+ * 自带的 dsh_session Cookie 解析登录身份并补记。
  */
 import type { IncomingMessage } from 'node:http'
 
@@ -46,6 +56,8 @@ export interface DshAdminCheckResult {
   rejected: boolean
   /** 管理员身份已验证通过，可跳过 admin token；dsh-login 未安装时为 false */
   authorized: boolean
+  /** dsh-login 明确解析出的登录身份（含非管理员）；未安装/未登录/不可达时为 undefined */
+  identity?: DshLoginIdentity
   status?: number
   error?: string
 }
@@ -55,6 +67,16 @@ export const DSH_ADMIN_SESSION_REQUIRED = 'DSH_ADMIN_SESSION_REQUIRED'
 
 let resolver: DshLoginAuthResolver | undefined
 
+/** 宿主 dshLoginOwnership 服务的形状（dsh-login 管理的「资源 id → 用户名」索引） */
+export interface DshLoginOwnershipServiceLike {
+  record(id: string, username: string): void
+}
+
+/** 惰性解析 dshLoginOwnership 的函数；每次记录时调用，规避插件加载顺序问题 */
+export type DshLoginOwnershipResolver = () => DshLoginOwnershipServiceLike | undefined
+
+let ownershipResolver: DshLoginOwnershipResolver | undefined
+
 /**
  * 由插件 apply() 调用；传入惰性 resolver，每次校验时重新读取 ctx 上的服务。
  * 传 undefined 表示宿主未安装 dsh-login。
@@ -63,9 +85,15 @@ export function configureDshAdminAuth(resolve?: DshLoginAuthResolver): void {
   resolver = resolve
 }
 
+/** 由插件 apply() 调用；传入惰性 dshLoginOwnership resolver（宿主未安装 dsh-login 时不存在） */
+export function configureDshLoginOwnership(resolve?: DshLoginOwnershipResolver): void {
+  ownershipResolver = resolve
+}
+
 /** 插件卸载时清除，避免进程内残留影响后续装载 */
 export function resetDshAdminAuth(): void {
   resolver = undefined
+  ownershipResolver = undefined
 }
 
 /** 当前可用的 dshLoginAuth 服务（惰性读取，含异常兜底） */
@@ -90,23 +118,64 @@ export function isDshAdminSessionEnabled(): boolean {
  * `{ rejected: false, authorized: false }`，由调用方继续走 admin token 校验。
  * 两者任一通过即放行，不以是否存在本地会话为前提。
  */
-export async function checkDshAdmin(req: IncomingMessage): Promise<DshAdminCheckResult> {
+export async function resolveDshLoginIdentity(req: IncomingMessage): Promise<DshLoginIdentity | undefined> {
   const service = currentService()
-  if (!service) return { rejected: false, authorized: false }
+  if (!service) return undefined
   const headers = req.headers
+  let local: DshLoginIdentity | undefined
   try {
-    const identity = service.authenticate(headers)
-    if (identity?.isAdmin === true) return { rejected: false, authorized: true }
+    local = service.authenticate(headers)
   } catch {
-    // 会话读取异常时继续尝试外部身份判定
+    local = undefined
   }
+  if (local?.isAdmin === true) return local
   if (typeof service.resolveIdentity === 'function') {
     try {
       const identity = await service.resolveIdentity(headers)
-      if (identity?.isAdmin === true) return { rejected: false, authorized: true }
+      if (identity) return identity
     } catch {
-      // 外部接口不可达：不拦截，交给 admin token 兜底
+      // 外部接口不可达：退回本地会话身份（可能为 undefined）
     }
   }
-  return { rejected: false, authorized: false }
+  return local
+}
+
+export async function checkDshAdmin(req: IncomingMessage): Promise<DshAdminCheckResult> {
+  const identity = await resolveDshLoginIdentity(req)
+  if (identity?.isAdmin === true) return { rejected: false, authorized: true, identity }
+  return {
+    rejected: false,
+    authorized: false,
+    ...(identity === undefined ? {} : { identity }),
+  }
+}
+
+function currentOwnershipService(): DshLoginOwnershipServiceLike | undefined {
+  if (!ownershipResolver) return undefined
+  try {
+    const service = ownershipResolver()
+    return service && typeof service.record === 'function' ? service : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * 把 webapi 直接创建的会话/工作区记到当前请求的登录用户名下。
+ *
+ * 普通用户在 GUI 里只能看到 ownership 索引中属于自己的会话；webapi 在服务端
+ * 直接调用 sessionController.create，不经过 /api bridge，dsh-login 的
+ * recordOwnershipFromResponse 不会触发，所以这里用请求自带的 Cookie 解析
+ * 身份并补记。未登录、未安装 dsh-login 或登记失败都静默跳过，不影响创建结果。
+ */
+export async function recordDshLoginOwnership(req: IncomingMessage, resourceId: string): Promise<void> {
+  if (!resourceId) return
+  const ownership = currentOwnershipService()
+  if (!ownership) return
+  try {
+    const identity = await resolveDshLoginIdentity(req)
+    if (identity?.username) ownership.record(resourceId, identity.username)
+  } catch {
+    // 归属登记是 best-effort：失败不影响资源创建
+  }
 }

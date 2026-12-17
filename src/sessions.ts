@@ -10,6 +10,8 @@ import { compareSessionsByActivityDesc } from './session-order.js'
 import { discoverSkills, resolveSkillRoot } from './skill-utils.js'
 import { currentAgentModel } from './session-model.js'
 import { normalizeSystemPromptInput } from './session-system-prompt.js'
+import { recordDshLoginOwnership } from './dsh-login-auth.js'
+import { sendSessionMessage } from './streaming.js'
 import type { SessionSystemPromptStore } from './session-system-prompt.js'
 import type { WebServiceConfig } from './types.js'
 import type { SessionCreateInput, SessionItem, SessionUpdateInput, SessionHistoryMessage } from './types.js'
@@ -681,10 +683,20 @@ export function registerSessionRoutes(ctx: Context, router: any, config: WebServ
   })
 
   // 3. 创建会话 (添加)
-  router.post('/sessions', async (_req: IncomingMessage, res: ServerResponse, _params: any, _query: any, body: SessionCreateInput) => {
+  router.post('/sessions', async (req: IncomingMessage, res: ServerResponse, _params: any, _query: any, body: SessionCreateInput) => {
     try {
       const sessionController = ctx.get('sessionController') as any
       const workspaceRegistry = ctx.get('workspaceRegistry') as any
+
+      // 可选首条消息：先校验类型再建会话，避免非法入参产生孤儿会话
+      if (body.prompt !== undefined && typeof body.prompt !== 'string') {
+        sendJson(res, 400, { ok: false, error: "'prompt' must be a string", code: 'BAD_REQUEST' })
+        return
+      }
+      if (body.wait !== undefined && typeof body.wait !== 'boolean') {
+        sendJson(res, 400, { ok: false, error: "'wait' must be a boolean", code: 'BAD_REQUEST' })
+        return
+      }
 
       // 会话级 systemPrompt：先校验再建会话，避免无效请求产生孤儿会话
       let promptInput: { provided: boolean; text: string } = { provided: false, text: '' }
@@ -724,6 +736,10 @@ export function registerSessionRoutes(ctx: Context, router: any, config: WebServ
           if (ws) await ws.attachSession(sessionId)
         }
       }
+
+      // 把新建会话记到当前登录用户名下（dsh-login ownership 索引）：
+      // 否则普通用户在 GUI 里会被 dsh-login 的所有权过滤挡住看不到该会话。
+      await recordDshLoginOwnership(req, createdSessionId)
 
       // 如果指定了标题
       if (body.title && body.title.trim() && sessionController?.rename) {
@@ -810,6 +826,32 @@ export function registerSessionRoutes(ctx: Context, router: any, config: WebServ
         }
       }
 
+      // 首条消息：建会话后立即提交一条用户消息（触发 turn/start，会话不再是 blank，
+      // GUI 侧栏可见）。默认只提交、立即返回 201；wait=true 时等待首轮回复完成。
+      // 消息提交失败不影响「会话已创建」的事实：仍返回 201，失败原因在 data.prompt.error。
+      let prompt: { sent: boolean; waited: boolean; content?: string; reasoning?: string; error?: string } | undefined
+      if (typeof body.prompt === 'string' && body.prompt.trim()) {
+        const wait = body.wait === true
+        try {
+          const result = await sendSessionMessage(
+            ctx,
+            createdSessionId,
+            { prompt: body.prompt, images: body.images, mode: body.mode, timeoutMs: body.timeoutMs },
+            { wait },
+          )
+          prompt = wait
+            ? {
+                sent: true,
+                waited: true,
+                ...(result.content !== undefined ? { content: result.content } : {}),
+                ...(result.reasoning ? { reasoning: result.reasoning } : {}),
+              }
+            : { sent: true, waited: false }
+        } catch (err: any) {
+          prompt = { sent: false, waited: wait, error: err?.message || String(err) }
+        }
+      }
+
       sendJson(res, 201, {
         ok: true,
         data: {
@@ -820,6 +862,7 @@ export function registerSessionRoutes(ctx: Context, router: any, config: WebServ
           teamMode,
           systemPrompt,
           systemPromptApplied: systemPrompt?.applied === true,
+          ...(prompt ? { prompt } : {}),
         },
       })
     } catch (err: any) {

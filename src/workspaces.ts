@@ -6,6 +6,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { sendJson } from './router.js'
 import { compareSessionsByActivityDesc } from './session-order.js'
+import { recordDshLoginOwnership } from './dsh-login-auth.js'
 import type { WorkspaceCreateInput, WorkspaceItem, WorkspaceUpdateInput } from './types.js'
 
 export function registerWorkspaceRoutes(ctx: Context, router: any): void {
@@ -65,7 +66,7 @@ export function registerWorkspaceRoutes(ctx: Context, router: any): void {
   })
 
   // 3. 创建工作区 (添加)
-  router.post('/workspaces', async (_req: IncomingMessage, res: ServerResponse, _params: any, _query: any, body: WorkspaceCreateInput) => {
+  router.post('/workspaces', async (req: IncomingMessage, res: ServerResponse, _params: any, _query: any, body: WorkspaceCreateInput) => {
     try {
       const registry = ctx.get('workspaceRegistry') as any
       if (!registry) {
@@ -84,6 +85,8 @@ export function registerWorkspaceRoutes(ctx: Context, router: any): void {
       if (!ws) {
         ws = await registry.create(body.path)
         created = true
+        // 新建工作区记到当前登录用户名下，普通用户在 GUI 里才能看到
+        await recordDshLoginOwnership(req, String(ws.id))
       }
 
       if (body.title && body.title.trim() && body.title !== ws.title) {

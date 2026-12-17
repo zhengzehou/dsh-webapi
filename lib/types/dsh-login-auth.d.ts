@@ -39,16 +39,26 @@ export interface DshAdminCheckResult {
     rejected: boolean;
     /** 管理员身份已验证通过，可跳过 admin token；dsh-login 未安装时为 false */
     authorized: boolean;
+    /** dsh-login 明确解析出的登录身份（含非管理员）；未安装/未登录/不可达时为 undefined */
+    identity?: DshLoginIdentity;
     status?: number;
     error?: string;
 }
 /** 全局错误码（历史保留：管理面不再用它直接拒绝，前端/调用方仍可识别） */
 export declare const DSH_ADMIN_SESSION_REQUIRED = "DSH_ADMIN_SESSION_REQUIRED";
+/** 宿主 dshLoginOwnership 服务的形状（dsh-login 管理的「资源 id → 用户名」索引） */
+export interface DshLoginOwnershipServiceLike {
+    record(id: string, username: string): void;
+}
+/** 惰性解析 dshLoginOwnership 的函数；每次记录时调用，规避插件加载顺序问题 */
+export declare type DshLoginOwnershipResolver = () => DshLoginOwnershipServiceLike | undefined;
 /**
  * 由插件 apply() 调用；传入惰性 resolver，每次校验时重新读取 ctx 上的服务。
  * 传 undefined 表示宿主未安装 dsh-login。
  */
 export declare function configureDshAdminAuth(resolve?: DshLoginAuthResolver): void;
+/** 由插件 apply() 调用；传入惰性 dshLoginOwnership resolver（宿主未安装 dsh-login 时不存在） */
+export declare function configureDshLoginOwnership(resolve?: DshLoginOwnershipResolver): void;
 /** 插件卸载时清除，避免进程内残留影响后续装载 */
 export declare function resetDshAdminAuth(): void;
 /** 是否探测到 dsh-login 并启用了管理员校验 */
@@ -59,4 +69,14 @@ export declare function isDshAdminSessionEnabled(): boolean;
  * `{ rejected: false, authorized: false }`，由调用方继续走 admin token 校验。
  * 两者任一通过即放行，不以是否存在本地会话为前提。
  */
+export declare function resolveDshLoginIdentity(req: IncomingMessage): Promise<DshLoginIdentity | undefined>;
 export declare function checkDshAdmin(req: IncomingMessage): Promise<DshAdminCheckResult>;
+/**
+ * 把 webapi 直接创建的会话/工作区记到当前请求的登录用户名下。
+ *
+ * 普通用户在 GUI 里只能看到 ownership 索引中属于自己的会话；webapi 在服务端
+ * 直接调用 sessionController.create，不经过 /api bridge，dsh-login 的
+ * recordOwnershipFromResponse 不会触发，所以这里用请求自带的 Cookie 解析
+ * 身份并补记。未登录、未安装 dsh-login 或登记失败都静默跳过，不影响创建结果。
+ */
+export declare function recordDshLoginOwnership(req: IncomingMessage, resourceId: string): Promise<void>;

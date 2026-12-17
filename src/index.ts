@@ -44,7 +44,7 @@ import { checkForUpdate } from './updates.js'
 import { collectMachineIdentity, collectLanIpv4 } from './netinfo.js'
 import { SessionSystemPromptStore, registerSessionSystemPrompt } from './session-system-prompt.js'
 import type { WebServiceConfig } from './types.js'
-import { configureDshAdminAuth, resetDshAdminAuth } from './dsh-login-auth.js'
+import { configureDshAdminAuth, configureDshLoginOwnership, resetDshAdminAuth } from './dsh-login-auth.js'
 
 
 export const name = 'dsh-web-service'
@@ -93,6 +93,17 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       if (loginAuth && typeof loginAuth.authenticate === 'function') return loginAuth
     } catch {
       // 服务尚未注册或已卸载：本次视作未安装，下次校验会重新读取
+    }
+    return undefined
+  })
+  // dsh-login 的 ownership 索引服务：webapi 直接创建的会话/工作区不在 /api bridge
+  // 上，需要补记到当前登录用户名下，普通用户才能在 GUI 会话列表里看到。
+  configureDshLoginOwnership(() => {
+    try {
+      const ownership = ctx.get('dshLoginOwnership') as { record?: (id: string, username: string) => void } | undefined
+      if (ownership && typeof ownership.record === 'function') return ownership
+    } catch {
+      // 服务尚未注册或已卸载：本次视作未安装
     }
     return undefined
   })

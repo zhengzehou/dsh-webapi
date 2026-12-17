@@ -90,6 +90,21 @@ export interface SessionCreateInput {
   systemPrompt?: string
   /** systemPrompt 的等价别名（appendSystemPrompt 语义） */
   appendSystemPrompt?: string
+  /**
+   * 建会话后立即发送的首条消息（可选）。DSH 0.3 把没有任何 turn/start 的会话视为
+   * blank，GUI 侧栏默认隐藏；带上 prompt 会在建会话后立刻提交一条用户消息，
+   * 触发首轮 turn，会话随即变成非 blank 并在 GUI 中可见。
+   * 需要等待模型回复时传 `wait: true`（默认只提交、立即返回）。
+   */
+  prompt?: string
+  /** 首条消息附带的图片（仅 prompt 存在时生效） */
+  images?: Array<{ mimeType: string; data: string }>
+  /** 首条消息投递模式：normal（默认，排入下一轮）或 steer（插队到运行中的回合） */
+  mode?: 'normal' | 'steer'
+  /** 是否等待首轮回复完成后再返回（默认 false：仅提交消息，返回 201 时模型仍在后台响应） */
+  wait?: boolean
+  /** wait=true 时的停滞阈值（毫秒），语义同 POST /sessions/:id/prompt 的 timeoutMs */
+  timeoutMs?: number
 }
 
 export interface SessionUpdateInput {

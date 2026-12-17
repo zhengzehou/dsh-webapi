@@ -214,3 +214,21 @@ node scripts/smoke-service-port.mjs
 ## 开源许可证
 
 [BSD-3-Clause](LICENSE)
+
+```
+创建会话测试数据
+{
+  "workspaceId": "c5b84f14-97c5-4973-a647-a5abbaac12f3",
+  "title": "visitor-首条消息测试",
+  "provider": "deepseek",
+  "model": "deepseek-chat",
+  "reasoningEffort": "medium",
+  "agentPreset": "cordis",
+  "teamMode": false,
+  "systemPrompt": "",
+  "appendSystemPrompt": "",
+  "prompt": "你好，只回复 ok",
+  "wait": false
+}
+
+```

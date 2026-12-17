@@ -6,7 +6,8 @@
  *   2) 已安装：管理员身份（管理员会话，或外部认证接口判定 isAdmin=true）与
  *      admin token 二者任一即可访问设置页 + /api-keys* 等管理面；
  *      访问不以是否存在本地会话为前提；
- *   3) 数据面（dsk_ API Key）完全不受影响。
+ *   3) 设置页：dsh-login 明确判定为已登录非管理员 → 200 展示 Swagger 接口文档；未登录/不可达仍可凭 admin token；
+ *   4) 数据面（dsk_ API Key）完全不受影响。
  *
  * 运行：node --test scripts/test-dsh-admin-session.mjs
  */
@@ -21,11 +22,15 @@ import { ApiKeyStore } from '../lib/api-keys-store.js'
 import { HttpRouter } from '../lib/router.js'
 import {
   configureDshAdminAuth,
+  configureDshLoginOwnership,
   resetDshAdminAuth,
   checkDshAdmin,
   isDshAdminSessionEnabled,
+  recordDshLoginOwnership,
 } from '../lib/dsh-login-auth.js'
-import { rejectAdmin } from '../lib/api-keys.js'
+import { registerSessionRoutes } from '../lib/sessions.js'
+import { rejectAdmin, registerApiKeyRoutes } from '../lib/api-keys.js'
+import { registerOpenApiRoutes } from '../lib/openapi.js'
 
 const PREFIX = '/api/v1'
 
@@ -100,18 +105,21 @@ test('已安装 dsh-login：管理员会话/外部管理员 authorized，非管�
   assert.equal(externalAdmin.rejected, false)
   assert.equal(externalAdmin.authorized, true)
 
-  // 非管理员/未登录：不在这里拒绝，交给 admin token 兜底
+  // 非管理员/未登录：不在这里拒绝，交给调用方（页面 403 / 接口 admin token 兜底）
   const user = await checkDshAdmin(req({ 'x-test-session': 'user' }))
   assert.equal(user.rejected, false)
   assert.equal(user.authorized, false)
+  assert.deepEqual(user.identity, { username: 'alice', isAdmin: false })
 
   const externalUser = await checkDshAdmin(req({ 'x-external-user': '1' }))
   assert.equal(externalUser.rejected, false)
   assert.equal(externalUser.authorized, false)
+  assert.deepEqual(externalUser.identity, { username: 'bob', isAdmin: false })
 
   const anon = await checkDshAdmin(req())
   assert.equal(anon.rejected, false)
   assert.equal(anon.authorized, false)
+  assert.equal(anon.identity, undefined)
   resetDshAdminAuth()
 })
 
@@ -242,4 +250,182 @@ test('数据面不受 dsh-login 开关影响：未配置凭证仍默认 401', as
       await new Promise((resolve) => server.close(resolve))
     }
   })
+})
+
+/** 起一个注册了设置页与管理路由的服务 */
+async function startSettingsProbe(store) {
+  const router = new HttpRouter({ pathPrefix: PREFIX, cors: true, apiKey: '' })
+  router.setAuthService(store)
+  registerApiKeyRoutes(router, { pathPrefix: PREFIX, adminRemoteAccess: true, standalonePort: 0 }, store)
+  registerOpenApiRoutes(router, { pathPrefix: PREFIX, apiKey: '' })
+  const server = createServer((rq, res) => router.dispatch(rq, res, PREFIX))
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const base = `http://127.0.0.1:${server.address().port}${PREFIX}`
+  const close = () => new Promise((resolve) => server.close(resolve))
+  return { base, close }
+}
+
+test('设置页：已登录非管理员展示 Swagger；管理员/未登录行为不变', async () => {
+  await withTmp(async (home) => {
+    const store = new ApiKeyStore('', home)
+    await store.ensureReady()
+    const { base, close } = await startSettingsProbe(store)
+    try {
+      resetDshAdminAuth()
+      // 未安装 dsh-login：照常返回页面壳（admin token 门）
+      const noLogin = await fetch(base + '/settings/api-keys')
+      assert.equal(noLogin.status, 200)
+      assert.ok((await noLogin.text()).includes('保存并进入'))
+
+      configureDshAdminAuth(() => testService({
+        external: (headers) => {
+          if (headers['x-external-admin'] === '1') return { username: 'boss', isAdmin: true }
+          if (headers['x-external-user'] === '1') return { username: 'bob', isAdmin: false }
+          return undefined
+        },
+      }))
+
+      // 管理员会话：200，注入 DSH_ADMIN_SESSION=true
+      const admin = await fetch(base + '/settings/api-keys', { headers: { 'x-test-session': 'admin' } })
+      assert.equal(admin.status, 200)
+      assert.ok((await admin.text()).includes('const DSH_ADMIN_SESSION = true;'))
+
+      // 外部管理员：200
+      const externalAdmin = await fetch(base + '/settings/api-keys', { headers: { 'x-external-admin': '1' } })
+      assert.equal(externalAdmin.status, 200)
+      assert.ok((await externalAdmin.text()).includes('const DSH_ADMIN_SESSION = true;'))
+
+      // 本地非管理员：200 展示 Swagger 接口文档（不展示 admin token 门/管理页）
+      const user = await fetch(base + '/settings/api-keys', { headers: { 'x-test-session': 'user' } })
+      assert.equal(user.status, 200)
+      const userHtml = await user.text()
+      assert.ok(userHtml.includes('id="swagger-ui"'))
+      assert.ok(userHtml.includes('SwaggerUIBundle'))
+      assert.ok(userHtml.includes('../docs/assets/swagger-ui-bundle.js'))
+      assert.ok(!userHtml.includes('保存并进入'))
+      assert.ok(!userHtml.includes('返回 API Key 管理'))
+
+      // 外部非管理员：同样展示 Swagger
+      const externalUser = await fetch(base + '/settings/api-keys', { headers: { 'x-external-user': '1' } })
+      assert.equal(externalUser.status, 200)
+      assert.ok((await externalUser.text()).includes('id="swagger-ui"'))
+
+      // 带 embed=1 的非管理员：仍是 Swagger 且不显示返回管理页入口
+      const embedded = await fetch(base + '/settings/api-keys?embed=1', { headers: { 'x-test-session': 'user' } })
+      assert.equal(embedded.status, 200)
+      const embeddedHtml = await embedded.text()
+      assert.ok(embeddedHtml.includes('id="swagger-ui"'))
+      assert.ok(!embeddedHtml.includes('返回 API Key 管理'))
+
+      // 未登录：200，仍保留 admin token 门
+      const anon = await fetch(base + '/settings/api-keys')
+      assert.equal(anon.status, 200)
+      assert.ok((await anon.text()).includes('保存并进入'))
+
+      // 本地非管理员 + 外部判定为管理员：外部结果是事实来源 → 200
+      const upgraded = await fetch(base + '/settings/api-keys', {
+        headers: { 'x-test-session': 'user', 'x-external-admin': '1' },
+      })
+      assert.equal(upgraded.status, 200)
+      resetDshAdminAuth()
+    } finally {
+      resetDshAdminAuth()
+      await close()
+    }
+  })
+})
+
+test('设置页：外部接口不可达时不误伤，未登录仍可走 admin token 门', async () => {
+  await withTmp(async (home) => {
+    const store = new ApiKeyStore('', home)
+    await store.ensureReady()
+    const { base, close } = await startSettingsProbe(store)
+    try {
+      configureDshAdminAuth(() => ({
+        authenticate() { return undefined },
+        async resolveIdentity() { throw new Error('external auth unreachable') },
+      }))
+      const res = await fetch(base + '/settings/api-keys')
+      assert.equal(res.status, 200)
+      assert.ok((await res.text()).includes('保存并进入'))
+    } finally {
+      resetDshAdminAuth()
+      await close()
+    }
+  })
+})
+
+test('Swagger 文档页：/docs/reference 仍保留返回管理页入口与自托管资产路径', async () => {
+  await withTmp(async (home) => {
+    const store = new ApiKeyStore('', home)
+    await store.ensureReady()
+    const { base, close } = await startSettingsProbe(store)
+    try {
+      const res = await fetch(base + '/docs/reference')
+      assert.equal(res.status, 200)
+      const html = await res.text()
+      assert.ok(html.includes('返回 API Key 管理'))
+      assert.ok(html.includes('../docs/assets/swagger-ui.css'))
+      assert.ok(html.includes('../docs/assets/swagger-ui-bundle.js'))
+    } finally {
+      await close()
+    }
+  })
+})
+
+test('ownership 补记：webapi 创建的会话按请求登录用户登记，未登录/未安装时静默跳过', async () => {
+  const recorded = []
+  const ownership = { record(id, username) { recorded.push([id, username]) } }
+
+  resetDshAdminAuth()
+  await recordDshLoginOwnership(req({ 'x-test-session': 'user' }), 'session-no-service')
+  assert.deepEqual(recorded, [])
+
+  configureDshAdminAuth(() => testService())
+  await recordDshLoginOwnership(req({ 'x-test-session': 'user' }), 'session-no-ownership')
+  assert.deepEqual(recorded, [])
+
+  configureDshLoginOwnership(() => ownership)
+  await recordDshLoginOwnership(req({ 'x-test-session': 'user' }), 'session-alice')
+  await recordDshLoginOwnership(req({ 'x-test-session': 'admin' }), 'session-root')
+  await recordDshLoginOwnership(req(), 'session-anon')
+  assert.deepEqual(recorded, [
+    ['session-alice', 'alice'],
+    ['session-root', 'root'],
+  ])
+
+  // POST /sessions 建会话后自动补记到请求用户名下
+  recorded.length = 0
+  const controller = {
+    async create(input) { return { sessionId: input.sessionId } },
+  }
+  const router = new HttpRouter({ cors: false, apiKey: '' })
+  registerSessionRoutes({ get: key => key === 'sessionController' ? controller : undefined }, router, {})
+  const server = createServer((rq, res) => {
+    router.dispatch(rq, res, '').catch(error => { res.statusCode = 500; res.end(String(error)) })
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const base = `http://127.0.0.1:${server.address().port}`
+  try {
+    const created = await fetch(base + '/sessions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-test-session': 'user' },
+      body: JSON.stringify({ title: 'from-webapi', workspaceId: 'ws-visitor' }),
+    })
+    assert.equal(created.status, 201)
+    const json = await created.json()
+    assert.deepEqual(recorded, [[json.data.sessionId, 'alice']])
+
+    recorded.length = 0
+    const anon = await fetch(base + '/sessions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ title: 'anon' }),
+    })
+    assert.equal(anon.status, 201)
+    assert.deepEqual(recorded, [])
+  } finally {
+    resetDshAdminAuth()
+    await new Promise((resolve) => server.close(resolve))
+  }
 })

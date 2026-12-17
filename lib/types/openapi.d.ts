@@ -22,3 +22,9 @@ export interface OpenApiSpecDocument {
     paths: Record<string, any>;
 }
 export declare function generateOpenApiSpec(prefix: string): OpenApiSpecDocument;
+
+export interface ReferencePageOptions {
+    /** 隐藏内嵌模式下的「返回 API Key 管理」入口（非管理员默认页直接展示 Swagger 时使用） */
+    hideBack?: boolean;
+}
+export declare function generateReferenceHtml(prefix: string, options?: ReferencePageOptions): string;

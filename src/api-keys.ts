@@ -2,7 +2,7 @@
  * dsh-web-service - API Key 管理（设置页 + 管理接口）
  *
  * 路由：
- *   页面      GET    {prefix}/settings/api-keys        （公开，与 /docs 一致）
+ *   页面      GET    {prefix}/settings/api-keys        （公开页面壳；dsh-login 判定为已登录非管理员时展示 Swagger 文档）
  *   列表      GET    {prefix}/api-keys
  *   新建      POST   {prefix}/api-keys                 → 201，返回明文（之后可复制）
  *   改名/过期 PATCH  {prefix}/api-keys/:id
@@ -35,6 +35,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { HttpRouter, sendJson } from './router.js'
 import { ApiKeyInputError, ApiKeyStore, FailureRateLimiter } from './api-keys-store.js'
 import { generateApiKeysHtml } from './api-keys-page.js'
+import { generateReferenceHtml } from './openapi.js'
 import type { BindIp, ServiceState } from './service-settings.js'
 import { BIND_IP_ALL, BIND_IP_LOOPBACK, normalizeBindIp } from './service-settings.js'
 import { collectMachineIdentity } from './netinfo.js'
@@ -249,11 +250,19 @@ export function registerApiKeyRoutes(
       // 页面访问不看是否存在本地会话：管理员身份与 admin token 任一即可。
       const adminSession = await checkDshAdmin(req)
       const dshAdminSession = adminSession.authorized
-      res.statusCode = 200
+      const embed = query.embed === '1'
       res.setHeader('Content-Type', 'text/html; charset=utf-8')
+      // dsh-login 明确判定为「已登录的非管理员」：不返回管理页（含 admin token 门），
+      // 直接展示 Swagger 接口文档，侧边栏「API 服务」仍能浏览接口列表。
+      // 未登录 / 外部接口不可达时 identity 为 undefined，仍返回页面壳走 admin token 兜底。
+      if (adminSession.identity && !adminSession.identity.isAdmin) {
+        res.statusCode = 200
+        res.end(generateReferenceHtml(prefix, { hideBack: true }))
+        return
+      }
+      res.statusCode = 200
       // 注入管理令牌文件的绝对路径，让令牌门直接给出可复制的 cat 命令；
       // embed=1 供 DSH GUI 侧边栏 iframe 使用（隐藏面包屑等导航冗余）
-      const embed = query.embed === '1'
       // 注入真实 HTTP 服务地址（与 dsh_web_service_info 工具同一约定）：
       // 主端口 + 局域网 IP / 独立端口作为补充展示
       const mainPort = options.getMainPort?.() || 0
