@@ -41,4 +41,24 @@ export declare const HARNESS_THEME_SYNC_JS = "\n(function () {\n  var TOKENS = [
  * 用法：<a data-nav="frame" href="/api/v1/docs/reference">  → iframe 内跳转
  *       <a data-nav="external" href="https://...">          → 尝试新窗口，失败给提示
  */
+/**
+ * 页面访问地址上下文自动匹配（置于 <head> 内，尽早执行）。
+ *
+ * 背景：插件可能被部署在网关子路径 / 反向代理上下文下（例如浏览器地址是
+ * `/ctx/api/v1/settings/api-keys`，而服务端收到的是剥离上下文后的
+ * `/api/v1/settings/api-keys`）。服务端渲染时只知道路由前缀（如 `/api/v1`），
+ * 不知道外部上下文；这里由浏览器从 `location.pathname` 自动匹配出前缀之前
+ * 的上下文部分，得到完整的 API 基址（`/ctx/api/v1`）：
+ * - `window.__DSH_CONTEXT__`：上下文前缀（无上下文为空串）
+ * - `window.__DSH_API_BASE__`：上下文 + 路由前缀，页面所有接口请求/同源链接都应以它为准
+ *
+ * 仅影响“页面发起的请求”；服务端内部自发的请求（oneNat / GitHub / 本机 bridge 等）
+ * 不走这里，保持原逻辑不变。
+ */
+export declare function PAGE_CONTEXT_HEAD_JS(prefix: string): string;
+/**
+ * 把服务端用路由前缀渲染的根绝对链接（href/src）改写到带上下文的基址。
+ * 用法：放在 </body> 前（DOM 已解析）；对后续动态插入不负责。
+ */
+export declare function PAGE_CONTEXT_REWRITE_JS(prefix: string): string;
 export declare const EMBED_NAV_JS = "\n(function () {\n  var embedded = false;\n  try { embedded = window.self !== window.top; } catch (err) { embedded = true; }\n  if (!embedded) return;\n\n  function toast(msg) {\n    var el = document.getElementById('toast');\n    if (!el) {\n      el = document.createElement('div');\n      el.id = 'toast';\n      document.body.appendChild(el);\n    }\n    el.textContent = msg;\n    el.classList.add('show');\n    if (el.__t) clearTimeout(el.__t);\n    el.__t = setTimeout(function () { el.classList.remove('show'); }, 6000);\n  }\n\n  document.addEventListener('click', function (ev) {\n    var node = ev.target;\n    var a = node && node.closest ? node.closest('a[data-nav]') : null;\n    if (!a) return;\n    var href = a.getAttribute('href');\n    if (!href) return;\n    var mode = a.getAttribute('data-nav');\n    if (mode === 'frame') {\n      ev.preventDefault();\n      window.location.href = href;\n      return;\n    }\n    if (mode === 'external') {\n      ev.preventDefault();\n      var win = null;\n      try { win = window.open(href, '_blank', 'noopener'); } catch (err) { win = null; }\n      if (!win) toast('\u5F53\u524D\u73AF\u5883\u4E0D\u5141\u8BB8\u6253\u5F00\u65B0\u7A97\u53E3\uFF0C\u8BF7\u590D\u5236\u94FE\u63A5\u5230\u6D4F\u89C8\u5668\u8BBF\u95EE\uFF1A' + href);\n    }\n  }, true);\n})();\n";

@@ -99,7 +99,7 @@ dsh plugin --profile web add github:toddpan/dsh-webapi
 
 # Or build locally with a DSH checkout
 git clone https://github.com/toddpan/dsh-webapi && cd dsh-webapi
-DSH_CHECKOUT=/path/to/deepseek-harness bash scripts/build.sh
+npm run build   # auto-detects a sibling deepseek-harness checkout; set DSH_CHECKOUT only if it lives elsewhere
 dsh plugin --profile web add "$PWD"
 ```
 
@@ -113,7 +113,7 @@ Open **API Service** in the DSH sidebar (or visit `http://127.0.0.1:<port>/api/v
 
 1. **Instant local access** — when opened from your local DSH Desktop / DSH Web main port, the settings page authenticates automatically over a loopback same-origin ephemeral session token (no manual `cat admin-token` needed).
 2. **Independent fixed port** — first install automatically allocates a stable port starting at `31800` (defaults to `127.0.0.1`, switchable to `0.0.0.0` for LAN).
-3. **API Keys & Auth** — create random (256-bit `dsk_...`) or custom API keys, toggle authentication on/off, rotate or revoke keys at any time.
+3. **API Keys & Auth** — **default-deny**: with no credentials configured all data-plane requests return `401`. Create a random (256-bit `dsk_...`) or custom key in the Settings page to enable access; toggle auth on/off, rotate or revoke at any time. To explicitly allow anonymous access, turn auth off in Settings or set `allowAnonymous: true` in the plugin config.
 4. **Interactive Docs** — click **SWAGGER** in the header (or open `/api/v1/docs/reference`) to test any endpoint offline.
 
 ```bash
@@ -172,14 +172,15 @@ All fields are optional in your DSH profile patch (`cordis.patch.yml`):
 
 | Field | Default | Description |
 |---|---|---|
-| `pathPrefix` | `/api/v1` | HTTP route prefix |
+| `pathPrefix` | `/api/v1` | HTTP route prefix; pages automatically match the context prefix from the browser access URL (gateway sub-path / reverse-proxy prefix) and carry it on every page-initiated request and same-origin link |
 | `apiKey` | `''` | Legacy static key (if set, forces auth on); prefer managing keys in the Settings UI |
+| `allowAnonymous` | `false` | Explicitly allow anonymous data-plane access (**default-deny**: with no credentials configured all API requests return `401`; only enable on a trusted network already protected by a gateway) |
 | `standalonePort` | `0` | Initial independent port on first install (`0` = auto-pick from `31800`) |
 | `standaloneBindIp` | `127.0.0.1` | Initial bind range (`127.0.0.1` local only or `0.0.0.0` LAN) |
 | `cors` | `true` | Enable CORS headers for data-plane endpoints |
 | `defaultCwd` | `''` | Default working directory (`process.cwd()` when empty) |
 | `maxUploadBytes` | `2 GiB` | Single-request upload cap |
-| `adminRemoteAccess` | `false` | Allow non-loopback admin API access (loopback-only by default) |
+| `adminRemoteAccess` | `true` | Allow non-loopback admin API access (still requires admin token + same-origin; use only on trusted networks) |
 | `defaultOnenatUrl` | `https://natpass.yikaihui.com` | Default oneNat server URL shown in the Relay tab |
 | `maxSystemPromptLength` | `65536` | Max characters for session-level `systemPrompt` |
 
@@ -188,6 +189,7 @@ All fields are optional in your DSH profile patch (`cordis.patch.yml`):
 ## Security Model
 
 - **Separated Data Plane vs. Admin Plane**:
+  - **Default-deny**: with no credentials configured (empty `config.apiKey`, no generated key, and neither auth-off nor `allowAnonymous`), every data-plane request returns `401` instead of being anonymously open. Unlock explicitly by generating a key, turning auth off in Settings, or setting `allowAnonymous: true`.
   - **Data plane** (`/sessions`, `/fs`, `/chat/completions`, …): authenticated by **API Keys** (`Authorization: Bearer <key>` or `X-API-Key: <key>`).
   - **Admin plane** (`/api-keys*`, `/onenat-relay*`, `/model-config/*`): authenticated by either:
     1. An in-memory ephemeral **local GUI session token** (strictly limited to direct loopback requests on the DSH host main port, same-origin, non-proxied — never valid on the standalone API port, LAN, or oneNat tunnel), **or**
@@ -201,7 +203,7 @@ All fields are optional in your DSH profile patch (`cordis.patch.yml`):
 ## Development & Tests
 
 ```bash
-DSH_CHECKOUT=/path/to/deepseek-harness bash scripts/build.sh
+npm run build   # auto-detects a sibling deepseek-harness checkout (Git Bash / WSL); override with DSH_CHECKOUT
 node --test scripts/test-onenat-relay.mjs scripts/test-onenat-tunnel.mjs scripts/test-openapi-fs.mjs scripts/test-session-model.mjs
 node scripts/smoke-api-keys.mjs
 node scripts/smoke-service-port.mjs

@@ -99,7 +99,7 @@ dsh plugin --profile web add github:toddpan/dsh-webapi
 
 # 或本地源码构建
 git clone https://github.com/toddpan/dsh-webapi && cd dsh-webapi
-DSH_CHECKOUT=/path/to/deepseek-harness bash scripts/build.sh
+npm run build   # 自动探测仓库同级的 deepseek-harness；若 checkout 在其他位置才需要设 DSH_CHECKOUT
 dsh plugin --profile web add "$PWD"
 ```
 
@@ -113,7 +113,7 @@ dsh plugin --profile web add "$PWD"
 
 1. **本机开箱即用**：通过本机 DSH Desktop / DSH Web 主端口打开设置页时，自动使用进程内同源临时令牌鉴权，**无需手工执行 `cat admin-token`**。
 2. **独立固定端口**：首次安装自动从 `31800` 起分配固定端口（默认仅本机 `127.0.0.1`，可在「端口与监听范围设置」中切换为局域网 `0.0.0.0`）。
-3. **API Key 与鉴权**：支持随机生成（256 位 `dsk_...`）或自定义 Key，一键开启/关闭鉴权、复制、轮换与吊销。
+3. **API Key 与鉴权**：**默认拒绝**——未配置任何凭证时数据面全部返回 `401`。在设置页随机生成（256 位 `dsk_...`）或自定义 Key 后即可调用；也可一键开启/关闭鉴权、复制、轮换与吊销。若确实需要匿名访问，可在设置页显式「关闭鉴权」，或在插件配置里设 `allowAnonymous: true`。
 4. **离线 Swagger 调试**：点击页头 **SWAGGER**（或访问 `/api/v1/docs/reference`），无需公网 CDN 即可在线调试全部接口。
 
 ```bash
@@ -172,14 +172,15 @@ dsh-onenat logout
 
 | 字段 | 默认值 | 说明 |
 |---|---|---|
-| `pathPrefix` | `/api/v1` | HTTP 路由前缀 |
+| `pathPrefix` | `/api/v1` | HTTP 路由前缀；页面会自动匹配浏览器访问地址里的上下文（网关子路径 / 反向代理前缀），页面发起的请求与同源链接都会带上该上下文 |
 | `apiKey` | `''` | 兼容旧版静态单 Key（非空时强制开启鉴权）；推荐在设置页管理多 Key |
+| `allowAnonymous` | `false` | 显式允许匿名访问数据面（**默认拒绝**：未配置任何凭证时全部接口返回 `401`；仅建议在可信内网且已有网关保护时设为 `true`） |
 | `standalonePort` | `0` | 首次安装初始端口（`0` 表示从 `31800` 自动分配） |
 | `standaloneBindIp` | `127.0.0.1` | 首次安装监听范围（`127.0.0.1` 仅本机 / `0.0.0.0` 局域网） |
 | `cors` | `true` | 数据面是否允许跨域 |
 | `defaultCwd` | `''` | 默认工作目录（留空为 `process.cwd()`） |
 | `maxUploadBytes` | `2 GiB` | 单请求文件上传上限 |
-| `adminRemoteAccess` | `false` | 是否允许非回环地址访问管理接口（默认仅本机） |
+| `adminRemoteAccess` | `true` | 是否允许非回环地址访问管理接口（默认开启；仍需 admin token 与同源，建议仅在可信内网使用） |
 | `defaultOnenatUrl` | `https://natpass.yikaihui.com` | 中继页默认预填的 oneNat 服务地址 |
 | `maxSystemPromptLength` | `65536` | 会话级 `systemPrompt` 最大字符数 |
 
@@ -188,6 +189,7 @@ dsh-onenat logout
 ## 安全模型
 
 - **数据面与管理面严格隔离**：
+  - **默认拒绝（default-deny）**：未配置任何凭证（`config.apiKey` 为空、页面未生成 Key、且未显式关闭鉴权 / 未设 `allowAnonymous`）时，数据面接口一律返回 `401`，不再默认匿名开放。放行必须显式：生成 Key、在设置页关闭鉴权、或配置 `allowAnonymous: true`。
   - **数据面**（`/sessions`、`/fs`、`/chat/completions` 等）：使用 **API Key** 鉴权（`Authorization: Bearer <key>` 或 `X-API-Key: <key>`）。
   - **管理面**（`/api-keys*`、`/onenat-relay*`、`/model-config/*`）：支持两种鉴权方式：
     1. **本机 DSH GUI 临时会话令牌**（仅限本机回环直连 DSH 主端口且同源、无反代头；在独立端口、局域网或 oneNat 公网隧道上均不可用）；
@@ -201,7 +203,7 @@ dsh-onenat logout
 ## 开发与测试
 
 ```bash
-DSH_CHECKOUT=/path/to/deepseek-harness bash scripts/build.sh
+npm run build   # 自动探测仓库同级的 deepseek-harness（兼容 Git Bash / WSL）；其他位置用 DSH_CHECKOUT 指定
 node --test scripts/test-onenat-relay.mjs scripts/test-onenat-tunnel.mjs scripts/test-openapi-fs.mjs scripts/test-session-model.mjs
 node scripts/smoke-api-keys.mjs
 node scripts/smoke-service-port.mjs

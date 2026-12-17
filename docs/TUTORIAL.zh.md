@@ -137,7 +137,7 @@ curl -X POST $BASE/sessions/$SID/answers -H 'Content-Type: application/json' \
 ```python
 from openai import OpenAI
 
-client = OpenAI(base_url="http://127.0.0.1:3080/api/v1", api_key="dsk_xxx")  # 未开鉴权时随便填
+client = OpenAI(base_url="http://127.0.0.1:3080/api/v1", api_key="dsk_xxx")  # 需填有效 Key；未配置凭证时接口返回 401
 resp = client.chat.completions.create(
     model="deepseek-official/deepseek-chat",   # 写成 provider/model；省略则用 DSH 默认模型
     messages=[{"role": "user", "content": "你好"}],
@@ -176,8 +176,9 @@ curl -o out.zip "$BASE/sessions/$SID/files/download?path=dist/out.zip"
     cors: true                   # 允许跨域
     defaultCwd: ''               # 建会话不传 cwd 时的默认目录，空 = DSH 进程目录
     maxUploadBytes: 2147483648   # 上传上限，默认 2 GiB
-    adminRemoteAccess: false     # 是否允许非本机管理 API Key
+    adminRemoteAccess: true      # 是否允许非本机管理 API Key（默认允许；仍需 token + 同源）
     apiKey: ''                   # 遗留单 Key，非空即强制开启鉴权（推荐改用设置页）
+    allowAnonymous: false        # 默认拒绝：未配置凭证时全部返回 401；确需匿名访问才设为 true
 ```
 
 | 字段 | 默认 | 什么时候改 |
@@ -187,14 +188,17 @@ curl -o out.zip "$BASE/sessions/$SID/files/download?path=dist/out.zip"
 | `cors` | `true` | 只给后端调用时可关掉 |
 | `defaultCwd` | 空 | 三方调用通常不传 cwd，固定一个项目目录更省事 |
 | `maxUploadBytes` | 2 GiB | 想限制上传体积 |
-| `adminRemoteAccess` | `false` | 确实需要从别的机器管理密钥（务必配合网络层保护） |
+| `adminRemoteAccess` | `true` | 默认允许远程管理密钥；务必配合网络层保护，或显式设为 `false` 收紧为本机 |
 | `apiKey` | 空 | 只为兼容老配置；新用法见下一节 |
+| `allowAnonymous` | `false` | 显式允许匿名访问；默认拒绝，未配置凭证时全部 `401` |
+
+> 提示：页面会自动从浏览器访问地址匹配上下文（例如经网关挂在 `/ctx/api/v1/...` 时，页面内发起的接口请求和同源链接都会自动带上 `/ctx`）。
 
 > 注意：设置页把监听范围改成 `0.0.0.0` 后，局域网内设备都能访问全部接口。共享网络里请先开启 API Key 鉴权。
 
 ## 7. API Key：给接口加把锁
 
-默认不鉴权，只适合本机调试。要给别的程序或别的机器用，先开鉴权。
+默认拒绝（未配置凭证时所有数据面接口返回 `401`）。要给别的程序或别的机器用，先在设置页生成 Key；确需匿名访问可在设置页关闭鉴权，或配置 `allowAnonymous: true`。
 
 ### 7.1 打开设置页
 
@@ -262,7 +266,7 @@ curl -fsSL https://raw.githubusercontent.com/toddpan/dsh-webapi/main/scripts/ins
 | 插件清单显示「未运行」 | 多半是包里缺 `lib/`，重装 tarball；失败条目不会自动重试，在插件管理器里关掉再打开 |
 | 返回 `401` | 已开鉴权但没带 Key，或 Key 已吊销/过期 |
 | 管理接口返回 `403 FORBIDDEN_ORIGIN` | 浏览器跨源调用了管理接口，请从同源页面操作 |
-| 管理接口远程访问被拒 | 默认仅本机；确需远程开 `adminRemoteAccess: true` |
+| 管理接口远程访问被拒 | 检查 `adminRemoteAccess` 是否被显式设为 `false`；默认已允许远程，仍受同源与 admin token 约束 |
 | `/system/status` 显示 `keysStoreDegraded` | 密钥文件损坏，插件已保留 `.corrupt-*` 并尝试从 `.bak` 恢复；期间鉴权不会被放松 |
 | OpenAI 客户端报模型不存在 | `model` 要写成 `provider/model`，可选值看 `GET /models` |
 

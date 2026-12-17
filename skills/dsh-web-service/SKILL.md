@@ -146,7 +146,7 @@ SID=$(curl -s -X POST $BASE/sessions \
 
 1. 先确认调用方已有**独立 Admin Token**，用 `X-Admin-Token` 或 Bearer 发送；普通节点 API Key
    不能替代。没有管理凭证则报告缺失，不尝试提权、读取真实 token 文件或用 legacy 写接口兜底。
-2. 默认仅回环，浏览器需同源；远端需显式 adminRemoteAccess 且网络已收口。数据面鉴权关闭仍需管理凭证。
+2. 默认放开非回环来源（adminRemoteAccess: true），浏览器仍需同源；网络未收口时请显式设 adminRemoteAccess: false。数据面鉴权关闭仍需管理凭证。
 3. 只消费 `data.nodeDefault {provider,model,reasoningEffort?}`、`models[] {provider,id,name,isDefault,routeOnly?}`、
    capabilities 与 activation。响应不含 raw settings/schema/headers/credentials/provider 对象或上游错误正文。
 4. P0 仅 inspect=true；preview/apply/rollback/providers/secrets/routing=false，conditionalWrite=none。

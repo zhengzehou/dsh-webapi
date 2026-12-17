@@ -110,6 +110,11 @@ export declare class ApiKeyStore {
     private initPromise;
     private initDone;
     private adminTokenValue;
+    /**
+     * 是否由启动配置显式允许匿名访问。
+     * 默认 false：未配置任何凭证时数据面一律拒绝（401），避免新装/unconfigured 部署裸奔。
+     */
+    private readonly allowAnonymous;
     /** 由管理令牌派生的封装密钥（惰性计算并缓存） */
     private sealKey;
     private lastUsedFlushAt;
@@ -117,7 +122,9 @@ export declare class ApiKeyStore {
     degraded: boolean;
     /** 上一次降级原因的说明（供 /system/status 与页面提示，不含任何凭证） */
     degradedReason: string;
-    constructor(legacyConfigKey: string, dshHome?: string);
+    constructor(legacyConfigKey: string, dshHome?: string, options?: {
+        allowAnonymous?: boolean;
+    });
     /** 幂等初始化；所有公开方法调用前保证已就绪 */
     ensureReady(): Promise<void>;
     init(): Promise<void>;
@@ -158,10 +165,14 @@ export declare class ApiKeyStore {
     countActive(): number;
     private effectiveStatus;
     /**
-     * 是否强制数据面鉴权。
+     * 是否强制数据面鉴权。默认拒绝（default-deny）：
+     * - 存储降级 / 未初始化完成时 fail-closed：宁可把调用挡在门外，
+     *   也不能因为一个写坏的 JSON 把部署静默变成匿名全开；
      * - config.apiKey 非空时强制开启（配置文件是权威，页面开关不能放松它）；
-     * - **存储降级 / 未初始化完成时一律 fail-closed**：宁可把调用挡在门外，
-     *   也不能因为一个写坏的 JSON 把已开启鉴权的部署静默变成匿名全开。
+     * - 页面开关显式关闭（authEnabledFlag === false）是显式的匿名放行；
+     * - 启动配置 allowAnonymous === true 是另一条显式的匿名放行（适用于无人值守 / 纯内部环境）；
+     * - **其余情况（含 authEnabledFlag === null 的全新未配置状态）一律要求鉴权**：
+     *   未配置任何凭证时数据面返回 401，不再默认匿名全开。
      */
     isEnforced(): boolean;
     /** 页面开关当前值（考虑 config 回落） */

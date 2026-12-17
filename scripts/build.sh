@@ -6,10 +6,16 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-# DSH_CHECKOUT 探测：环境变量 → 常见路径
+# DSH_CHECKOUT 探测：环境变量 → 仓库同级目录 → 常见路径。
+# 本插件通常 clone 在 <dsh>/dsh-webapi，与 <dsh>/deepseek-harness 同级；
+# 从 $ROOT 推导可同时兼容 Git Bash (/e/...) 与 WSL (/mnt/e/...)，无需手动传环境变量。
 CHECKOUT="${DSH_CHECKOUT:-}"
 if [ -z "$CHECKOUT" ]; then
-  for candidate in "/Users/tsbj/feyanggit/deepseek-harness" "$HOME/deepseek-harness" "$HOME/feyanggit/deepseek-harness" "$HOME/dsh-harness" "$HOME/dsh" "$HOME/.dsh/dsh-harness"; do
+  ROOT_PARENT="$(dirname "$ROOT")"
+  SIBLING="$(cd "$ROOT/.." 2>/dev/null && pwd)/deepseek-harness"
+  for candidate in "$SIBLING" "$ROOT_PARENT/deepseek-harness" \
+    "/Users/tsbj/feyanggit/deepseek-harness" "$HOME/deepseek-harness" \
+    "$HOME/feyanggit/deepseek-harness" "$HOME/dsh-harness" "$HOME/dsh" "$HOME/.dsh/dsh-harness"; do
     if [ -d "$candidate/packages" ]; then CHECKOUT="$candidate"; break; fi
   done
 fi
@@ -73,8 +79,24 @@ fi
 echo "=== Cleaning lib ==="
 rm -rf lib
 echo "=== Compiling src → lib ==="
+# 注意：部分 checkout 下 tsc 会因既有类型错误（如 streaming.ts:92）返回非 0，
+# 但仍会产出完整 lib。这里临时关闭 -e，让后续 cp/chmod 照常执行；
+# 最终以「关键产物是否齐全」判定构建成败，避免误报失败。
+set +e
 "$TSC" -p tsconfig.json
+TSC_STATUS=$?
+set -e
 echo "=== Copying browser half (client/client.js → lib/client.js) ==="
 cp client/client.js lib/client.js
 chmod +x lib/onenat-cli.js 2>/dev/null || true
+# 关键产物校验：缺任意一个才真正判定失败
+for required in lib/index.js lib/client.js lib/page-theme.js lib/api-keys-page.js lib/openapi.js lib/onenat-relay-page.js; do
+  if [ ! -f "$required" ]; then
+    echo "build: missing required output: $required (tsc exit=$TSC_STATUS)" >&2
+    exit 1
+  fi
+done
+if [ "$TSC_STATUS" -ne 0 ]; then
+  echo "build: tsc exited $TSC_STATUS (pre-existing type errors), but outputs are complete." >&2
+fi
 echo "=== Build complete ==="

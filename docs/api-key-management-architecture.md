@@ -146,7 +146,7 @@ C1 重启丢全部 key，多 key 管理失去意义；C2 违反"零依赖 + 不�
 
 ### 5.2 管理面方案（推荐）
 1. **Admin token（bootstrap key）**：首次启动生成 `randomBytes(32)`，写 `<dshHome>/dsh-web-service/admin-token`（0600）。日志只打印**路径**不打印值。管理路由要求 `Authorization: Bearer <admin-token>`。
-2. **回环限制**：管理路由默认只允许 `req.socket.remoteAddress ∈ {127.0.0.1, ::1, ::ffff:127.0.0.1}`；`adminRemoteAccess: false`（Config 新增，默认 false）才放开。standalone 监听绑 `0.0.0.0`（index.ts:121）尤其危险 → standalone 通道上的管理路由默认一律拒绝非回环。
+2. **回环限制**：管理路由在 `adminRemoteAccess: false` 时只允许 `req.socket.remoteAddress ∈ {127.0.0.1, ::1, ::ffff:127.0.0.1}`；默认值为 `true`，即放开非回环来源，但仍强制 admin token + 同源校验。standalone 监听绑 `0.0.0.0` 时请确认网络已收口，或显式设 `adminRemoteAccess: false`。
 3. **Host/Origin 校验**（防 DNS rebinding + 浏览器 CSRF）：管理路由要求 `Host` ∈ `{localhost, 127.0.0.1}[:port]`；带 `Origin` 时必须为同源/localhost，否则 403 `FORBIDDEN_ORIGIN`。依据：CORS 反射任意 origin（router.ts:202-203）+ `OPTIONS` 无条件 204（router.ts:97-101），preflight 不构成防护，恶意网页可经用户浏览器打本机端口。
 4. **令牌层级分离**：数据面 = API key（多 key ∪ legacy）；管理面 = admin token（或回环+token）。API key 不能管理 key；admin token 不作为数据面凭证（审计清晰，本地脚本先用 admin token 建 API key）。此条需与 UX/测试确认可用性取舍。
 

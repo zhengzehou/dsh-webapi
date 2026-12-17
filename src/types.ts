@@ -187,8 +187,10 @@ export interface OpenAiChatCompletionRequest {
 export interface WebServiceConfig {
   /** API 路由前缀，默认 '/api/v1' */
   pathPrefix?: string
-  /** 鉴权 Token，若为空则不鉴权 */
+  /** 鉴权 Token（非空时强制开启数据面鉴权；留空也不会自动放行，未配置凭证默认 401） */
   apiKey?: string
+  /** 显式允许匿名访问数据面（默认 false：未配置任何凭证时全部返回 401） */
+  allowAnonymous?: boolean
   /** 首次安装时的初始独立监听端口（0 = 自动分配，31800 起）；之后由设置页管理 */
   standalonePort?: number
   /**
@@ -203,8 +205,8 @@ export interface WebServiceConfig {
   /** 文件上传大小上限（字节），默认 100MB */
   maxUploadBytes?: number
   /**
-   * 是否允许非回环地址访问 API Key 管理接口（/api-keys*），默认 false。
-   * 默认仅允许本机（回环）管理密钥；确需远程管理时显式开启。
+   * 是否允许非回环地址访问 API Key 管理接口（/api-keys*），默认 true。
+   * 仍必须携带 admin token 且满足同源校验；建议在可信内网或网关保护下使用。
    */
   adminRemoteAccess?: boolean
   /** oneNat 公网中继默认服务地址（默认 https://natpass.yikaihui.com） */

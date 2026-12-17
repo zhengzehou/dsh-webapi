@@ -176,9 +176,9 @@ test('OnenatRelay device flow -> bootstrap -> restore -> unbind lifecycle', asyn
 
 test('Refactored settings UI separates Basic Service from oneNat Relay with zero WorkBuddy coupling', () => {
   const html = generateApiKeysHtml({ prefix: '/api/v1' })
-  assert.ok(html.includes('id="mainTab-basic"'), 'must render Basic Service tab')
-  assert.ok(html.includes('id="mainTab-relay"'), 'must render oneNat Relay tab')
-  assert.ok(html.includes('id="relayBridge"'), 'Basic Service tab must introduce oneNat Relay')
+  assert.equal(html.includes('id="mainTab-basic"'), false, 'main tabs must be hidden')
+  assert.equal(html.includes('id="mainTab-relay"'), false, 'oneNat Relay tab must be hidden')
+  assert.equal(html.includes('id="relayBridge"'), false, 'oneNat relay banner must be hidden')
   assert.ok(html.includes('id="svcPublicRow"'), 'Basic Service tab must display public Relay API URL row')
   assert.ok(html.includes('id="svcPublicUrl"'), 'Basic Service tab must display public Relay API URL value')
   assert.ok(html.includes('formatRelayApiUrl'), 'must format public API URL with prefix')

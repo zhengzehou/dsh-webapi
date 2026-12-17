@@ -119,17 +119,17 @@ try {
   )
   check('未鉴权时页头「新建」按钮被收起', html.includes('id="btnCreate" style="display:none;"'))
   check('设置页含已吊销删除入口与确认弹层', html.includes('data-act="del"') && html.includes('dlgDelete') && html.includes('submitDelete'))
-  check('设置页含 GitHub 项目主页跳转', html.includes('href="https://github.com/toddpan/dsh-webapi"'))
+  check('设置页已隐藏 GitHub 项目主页跳转', !html.includes('href="https://github.com/toddpan/dsh-webapi"'))
   check('设置页含 SWAGGER 调试入口（新窗口打开 /docs/reference）',
     html.includes('href="' + PREFIX + '/docs/reference"') && html.includes('>SWAGGER</span>'))
-  check('设置页页头只保留 SWAGGER/GitHub/问题反馈/检查更新',
+  check('设置页页头仅保留 SWAGGER，不含旧导航文案',
     !html.includes('返回 API 文档') && !html.includes('接口文档</span>'))
 
   // ==================== 版本号 / 页头工具条 / 在线接口文档 ====================
   console.log('\n== 页头工具条与在线接口文档 ==')
   check('设置页标题旁显示版本号', html.includes('v' + pkg.version + '</span>'))
-  check('设置页含问题反馈（GitHub Issues）入口', html.includes('github.com/toddpan/dsh-webapi/issues'))
-  check('设置页含检查更新入口与结果弹层', html.includes('checkUpdate') && html.includes('dlgUpdate') && html.includes('/system/updates'))
+  check('设置页已隐藏问题反馈（GitHub Issues）入口', !html.includes('github.com/toddpan/dsh-webapi/issues'))
+  check('设置页已隐藏检查更新入口与结果弹层', !html.includes('checkUpdate') && !html.includes('dlgUpdate') && !html.includes('/system/updates'))
 
   const docsPage = await fetch(`http://127.0.0.1:${server.address().port}${PREFIX}/docs`)
   const docsHtml = await docsPage.text()

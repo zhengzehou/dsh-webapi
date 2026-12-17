@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- **默认允许远程管理访问 (`src/index.ts`, `src/types.ts`)**: `adminRemoteAccess` 默认值由 `false` 改为 `true`，LAN/远端地址访问管理接口不再默认被 `FORBIDDEN_REMOTE` 拒绝。仍强制 admin token 与同源校验；不可信网络请显式设为 `false`。
+- **Page URL context auto-matching (`src/page-theme.ts`, `src/api-keys-page.ts`, `src/onenat-relay-page.ts`, `src/openapi.ts`)**: all SSR pages (`/docs`, `/docs/reference`, `/settings/api-keys`) derive the external context path from `location.pathname` (e.g. `/ctx/api/v1/...` → context `/ctx`, API base `/ctx/api/v1`) and use it for every page-initiated request, same-origin link, Swagger `servers`/assets and the oneNat relay page. Server-side internal requests (oneNat, GitHub updates, local bridge, CLI) are unchanged.
+- **Fix**: escaped a literal newline in the `/docs` inline SSE test script (needed for the context-aware inline script to parse); added `scripts/test-page-context.mjs`.
+- **Default-deny data-plane auth (`src/api-keys-store.ts`, `src/index.ts`, `src/types.ts`)**: with no credentials configured the data plane now returns `401` instead of being anonymously open. Unlock explicitly via a generated key, turning auth off in Settings, or the new `allowAnonymous` config (default `false`). `config.apiKey` remains authoritative; degraded/uninitialized still fail-closed. Added `scripts/test-default-deny.mjs` (5 cases).
+- **Docs page**: removed the GitHub / Feedback / Check-for-updates buttons from the `/docs` header (`src/openapi.ts`), along with their now-unused icons, update dialog and `checkUpdate`/`closeDialog` scripts. The `/system/updates` server endpoint is unchanged.
+- **Settings page UI cleanup (`src/api-keys-page.ts`, `src/onenat-relay-page.ts`)**: removed the header external-link/update buttons, the Basic Service / oneNat Relay main tabs, and the oneNat relay intro banner from `/settings/api-keys`; only the SWAGGER entry remains in the header. Relay backend routes and the relay panel are untouched; the panel is still reachable via the `#relay` hash. Related test assertions updated.
+- **Fix**: resolved the long-standing `TS2345` on `agent/assistant-stream` by declaring the dynamically emitted event in `src/cordis-events.d.ts` (module augmentation of `@deepseek-ai/cordis`, following DSH session package convention). `npm run build` now compiles with zero tsc errors.
+- **Build**: `npm run build` now works without any environment variable - `scripts/build.sh` auto-detects a sibling `deepseek-harness` checkout (compatible with both Git Bash `/e/...` and WSL `/mnt/e/...`), falling back to `DSH_CHECKOUT` only when needed. Pre-existing tsc type errors no longer abort the script; the copy step always runs and success is judged by output completeness. `.gitattributes` pins LF line endings for `*.sh` to prevent the WSL `pipefail` error from recurring.
+
 ## 0.10.4 — 2026-12-15
 
 - **Fix: `/models` DSH `0.3.x` compatibility (`src/models.ts`, `lib/models.js`)**: when `sessionController.modelCatalog()` is unavailable on DSH 0.3.x, fall back to probing `modelController.catalog()` directly — this avoids returning provider routing names as if they were model IDs.

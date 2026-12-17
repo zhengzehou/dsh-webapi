@@ -53,7 +53,9 @@ export interface Config extends WebServiceConfig {}
 
 export const Config: z<Config> = z.object({
   pathPrefix: z.string().default('/api/v1').description('Web Service API 路由前缀'),
-  apiKey: z.string().default('').role('secret').description('三方调用鉴权 API Key（留空则不开启鉴权）'),
+  apiKey: z.string().default('').role('secret').description('三方调用鉴权 API Key（非空时强制开启鉴权；留空也不会自动放行，未配置凭证时数据面默认返回 401）'),
+  allowAnonymous: z.boolean().default(false)
+    .description('显式允许匿名访问数据面接口（默认 false：未配置任何凭证时全部返回 401；仅建议在可信内网且已由网关保护时开启）'),
   standalonePort: z.natural().default(0)
     .description('首次安装时的初始端口（0 = 自动分配，31800 起）；分配后在设置页「API 服务」管理'),
   standaloneBindIp: z.union(['127.0.0.1', '0.0.0.0']).default('127.0.0.1')
@@ -61,7 +63,7 @@ export const Config: z<Config> = z.object({
   cors: z.boolean().default(true).description('是否允许跨域请求'),
   defaultCwd: z.string().default('').description('默认工作目录（留空则为 process.cwd()）'),
   maxUploadBytes: z.natural().default(2 * 1024 * 1024 * 1024).description('文件上传大小上限（字节，默认 2GB；大文件建议走 /files/resumable 分片接口）'),
-  adminRemoteAccess: z.boolean().default(false).description('是否允许非回环地址访问 API Key 管理接口（默认 false，仅本机可管理密钥）'),
+  adminRemoteAccess: z.boolean().default(true).description('是否允许非回环地址访问 API Key 管理接口（默认 true，仍必须携带 admin token 且同源；可信内网/网关保护下使用）'),
   defaultOnenatUrl: z.string().default('https://natpass.yikaihui.com')
     .description('oneNat 公网中继默认服务地址（可在设置页「公网中继 · oneNat」中修改为自建地址）'),
   maxSystemPromptLength: z.natural().default(65536)
@@ -73,7 +75,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const prefix = config.pathPrefix || '/api/v1'
 
   // 0. API Key 存储 + 多 Key 鉴权服务（数据面鉴权由 router 委托给它）
-  const keyStore = new ApiKeyStore(config.apiKey || '', config.dshHome)
+  const keyStore = new ApiKeyStore(config.apiKey || '', config.dshHome, { allowAnonymous: config.allowAnonymous })
   router.setAuthService(keyStore)
   // 启动即初始化密钥存储：数据面鉴权在首个请求就会执行，若等首个 handler 再
   // ensureReady()，新启动窗口内 verifyDataToken 因 initDone=false fail-closed，

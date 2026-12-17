@@ -54,7 +54,7 @@ dsh plugin --profile web add \
 
 ```bash
 git clone https://github.com/toddpan/dsh-webapi && cd dsh-webapi
-DSH_CHECKOUT=/path/to/deepseek-harness bash scripts/build.sh   # src/ → lib/
+npm run build   # src/ → lib/；自动探测仓库同级的 deepseek-harness，其他位置用 DSH_CHECKOUT 指定
 dsh plugin --profile web add "$PWD"
 ```
 
