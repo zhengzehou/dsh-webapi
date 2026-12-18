@@ -44,7 +44,7 @@ import { checkForUpdate } from './updates.js'
 import { collectMachineIdentity, collectLanIpv4 } from './netinfo.js'
 import { SessionSystemPromptStore, registerSessionSystemPrompt } from './session-system-prompt.js'
 import type { WebServiceConfig } from './types.js'
-import { configureDshAdminAuth, configureDshLoginOwnership, resetDshAdminAuth } from './dsh-login-auth.js'
+import { configureDshAdminAuth, configureDshLoginOwnership, resetDshAdminAuth, type DshLoginOwnershipServiceLike } from './dsh-login-auth.js'
 
 
 export const name = 'dsh-web-service'
@@ -100,8 +100,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   // 上，需要补记到当前登录用户名下，普通用户才能在 GUI 会话列表里看到。
   configureDshLoginOwnership(() => {
     try {
-      const ownership = ctx.get('dshLoginOwnership') as { record?: (id: string, username: string) => void } | undefined
-      if (ownership && typeof ownership.record === 'function') return ownership
+      const ownership = ctx.get('dshLoginOwnership') as Partial<DshLoginOwnershipServiceLike> | undefined
+      // 运行时已校验 record 为函数，此处的类型收窄与之一致
+      if (ownership && typeof ownership.record === 'function') return ownership as DshLoginOwnershipServiceLike
     } catch {
       // 服务尚未注册或已卸载：本次视作未安装
     }

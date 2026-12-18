@@ -22,7 +22,14 @@ export interface OpenApiSpecDocument {
     paths: Record<string, any>;
 }
 export declare function generateOpenApiSpec(prefix: string): OpenApiSpecDocument;
-
+/**
+ * 在线接口文档与调试（GET /docs/reference）：Swagger UI 渲染 /openapi.json 全量规范，
+ * 支持 Authorize 预置凭证 + 每个接口 Try it out 在线调试。
+ *
+ * 资产**随包自托管**（vendor/swagger-ui → /docs/assets/*），不再依赖公共 CDN，
+ * 内网/离线环境同样可打开；资产缺失或脚本异常时降级为指引（openapi.json 或内置 /docs）。
+ * 皮肤映射到 HARNESS 设计令牌，明暗跟随 DSH GUI。
+ */
 export interface ReferencePageOptions {
     /** 隐藏内嵌模式下的「返回 API Key 管理」入口（非管理员默认页直接展示 Swagger 时使用） */
     hideBack?: boolean;

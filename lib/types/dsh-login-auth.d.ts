@@ -18,6 +18,16 @@
  *
  * 管理面访问不以「有没有本地会话」为前提：无会话/非管理员仍可凭 admin token
  * 访问；数据面 dsk_ API Key 调用完全不受影响。插件卸载时 reset 清除全局状态。
+ *
+ * 设置页准入：dsh-login 明确解析出「已登录的非管理员」时不再展示管理页，
+ * 默认展示 Swagger 接口文档；未登录、服务不可用或外部接口不可达时仍返回管理
+ * 页面，由 admin token 兜底。
+ *
+ * 会话/工作区归属（ownership）：dsh-login 通过 `dshLoginOwnership` 服务维护
+ * 「资源 id → 用户名」索引，并在 /api bridge 与流式 mux 层按用户名过滤列表。
+ * webapi 直接调用宿主内部 API 创建的资源不经过 /api bridge，若不补记 ownership，
+ * 普通用户在 GUI 里看不到这些会话。这里提供 recordDshLoginOwnership，复用请求
+ * 自带的 dsh_session Cookie 解析登录身份并补记。
  */
 import type { IncomingMessage } from 'node:http';
 /** dsh-login 解析出的登录身份（与宿主的 LoginIdentity 同构） */
@@ -51,7 +61,7 @@ export interface DshLoginOwnershipServiceLike {
     record(id: string, username: string): void;
 }
 /** 惰性解析 dshLoginOwnership 的函数；每次记录时调用，规避插件加载顺序问题 */
-export declare type DshLoginOwnershipResolver = () => DshLoginOwnershipServiceLike | undefined;
+export type DshLoginOwnershipResolver = () => DshLoginOwnershipServiceLike | undefined;
 /**
  * 由插件 apply() 调用；传入惰性 resolver，每次校验时重新读取 ctx 上的服务。
  * 传 undefined 表示宿主未安装 dsh-login。
